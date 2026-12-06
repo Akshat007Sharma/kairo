@@ -70,11 +70,12 @@ class ChatSession:
                 messages=self.to_send(),
                 max_completion_tokens=self.config["max_answer_tokens"],
                 stream=True,  # get the answer piece by piece instead of all at once
-                stream_options={"include_usage": True},   # the last piece then says how many tokens were used
             )
             for chunk in stream:
-                if getattr(chunk, "usage", None):
-                    log_usage(chunk.usage, bool(screenshot_b64))
+                x_groq = getattr(chunk, "x_groq", None)   # Groq puts the token counts in the last piece here
+                usage = getattr(x_groq, "usage", None) or getattr(chunk, "usage", None)
+                if usage:
+                    log_usage(usage, bool(screenshot_b64))
                 if chunk.choices and chunk.choices[0].delta.content:
                     raw += chunk.choices[0].delta.content
                     shown = visible(raw)
