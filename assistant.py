@@ -7,6 +7,8 @@ from groq import Groq
 
 from keystore import load_backup_key, load_key
 
+NEED_SCREEN = "[[NEED_SCREEN]]"  # the model's way of saying "I have to look at the screen again"
+
 
 class ChatSession:
     def __init__(self, config: dict, screenshot_b64: str = ""):
@@ -14,6 +16,7 @@ class ChatSession:
         self.screenshot_b64 = screenshot_b64
         self.messages = [{"role": "system", "content": config["system_prompt"]}]
         self.used_backup = False  # True if the last answer came from the backup model
+        self.last_print = None    # tiny fingerprint of the last screenshot sent, to notice when the screen changed
 
     def strip_images(self):
         """Forget old screenshots (they are re-sent, and counted, with every request)."""
@@ -21,11 +24,13 @@ class ChatSession:
             if m["role"] == "user" and isinstance(m["content"], list):
                 m["content"] = m["content"][0]["text"]
 
-    def ask(self, question: str, screenshot_b64: str = "", on_text=None, text_only: bool = False) -> str:
+    def ask(self, question: str, screenshot_b64: str = "", on_text=None, text_only: bool = False,
+            retry_shot: str = "") -> str:
         """Send a question and return the full answer. Runs in a worker thread.
 
         screenshot_b64: a fresh screenshot to send with this question (optional).
         on_text: called with the answer-so-far each time new text streams in.
+        retry_shot: a screenshot kept ready; used only if the model answers that it needs to see the screen.
         """
         if screenshot_b64:
             # Older screenshots are stale and cost ~2K tokens each, so keep only the newest.
@@ -55,8 +60,9 @@ class ChatSession:
             for chunk in stream:
                 if chunk.choices and chunk.choices[0].delta.content:
                     raw += chunk.choices[0].delta.content
-                    if on_text:
-                        on_text(visible(raw))
+                    shown = visible(raw)
+                    if on_text and not (retry_shot and NEED_SCREEN.startswith(shown) and shown):
+                        on_text(shown)
         except groq.RateLimitError:
             # Groq says "wait" (even after its own retries). Use the backup model if a key was added.
             backup_key = load_backup_key()
@@ -74,6 +80,9 @@ class ChatSession:
             raise
 
         answer = visible(raw)
+        if retry_shot and answer.startswith(NEED_SCREEN):
+            self.messages.pop()  # forget this text-only attempt and ask again, this time with the screenshot
+            return self.ask(question, retry_shot, on_text=on_text)
         self.messages.append({"role": "assistant", "content": answer})
         return answer
 

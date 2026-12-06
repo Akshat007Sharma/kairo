@@ -26,3 +26,26 @@ def needs_screenshot(question: str, has_earlier_chat: bool) -> bool:
     if not words or len(words) > 8 or SCREEN_WORDS & set(words):
         return True
     return not PATTERN.fullmatch(" ".join(words))
+
+
+def mentions_screen(question: str) -> bool:
+    """True if the user points at the screen ("this slide", "look again"): always send a fresh screenshot then."""
+    words = set(re.sub(r"[^\w\s']", " ", question.lower()).split())
+    return bool(SCREEN_WORDS & words)
+
+
+def fingerprint(shot_b64: str) -> list:
+    """A tiny grey picture (64x36) of a screenshot, to compare two screenshots cheaply on this PC."""
+    import base64
+    import io
+
+    from PIL import Image
+    img = Image.open(io.BytesIO(base64.b64decode(shot_b64))).convert("L").resize((64, 36))
+    return list(img.getdata())
+
+
+def screen_changed(old: list, new: list, threshold: float = 3.0) -> bool:
+    """True if the two fingerprints differ by more than a clock tick or a blinking cursor would cause."""
+    if not old or not new or len(old) != len(new):
+        return True
+    return sum(abs(a - b) for a, b in zip(old, new)) / len(old) > threshold
