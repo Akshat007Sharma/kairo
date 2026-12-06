@@ -20,7 +20,7 @@ from assistant import ChatSession
 from capture import grab_screen_as_base64
 import groq
 import pystray
-from PIL import Image
+from PIL import Image, ImageDraw, ImageTk
 
 from hotkey import listen
 from markdown_view import MarkdownWriter
@@ -40,6 +40,7 @@ user32 = ctypes.windll.user32
 
 LAYOUT_FILE = KEY_FILE.parent / "window.json"   # remembers where you put the bar and how big it is
 MIN_W, MIN_H = 360, 110
+PILL_W, PILL_H = 420, 36   # size of the rounded question box
 
 FG, DIM, ACCENT = "#ececec", "#9a9a9f", "#3c3c42"
 # The bar is two windows stacked exactly on top of each other, so background and words fade separately:
@@ -49,7 +50,7 @@ FG, DIM, ACCENT = "#ececec", "#9a9a9f", "#3c3c42"
 # KEY is one step away from the backing colour, so the soft edges of letters blend into it cleanly.
 BACK_BG = "#2a2a2e"
 BG = KEY = "#2a2a2f"
-FIELD = "#34343a"     # the question box, so it stays visible and clickable
+FIELD = "#3b3b42"     # the question box, so it stays visible and clickable
 FONT = ("Segoe UI Variable Text Semibold", 12)   # the Windows 11 UI font; semibold stays readable on a see-through bar
 SMALL = ("Segoe UI Variable Text Semibold", 9)
 
@@ -123,6 +124,12 @@ class Overlay:
         self.back.attributes("-topmost", True)
         self.back.configure(bg=BACK_BG)
         self.back.withdraw()
+        self.back_canvas = tk.Canvas(self.back, bg=BACK_BG, highlightthickness=0, bd=0, width=1, height=1)
+        self.back_canvas.pack(fill="both", expand=True)
+        big = Image.new("RGB", (PILL_W * 4, PILL_H * 4), BACK_BG)
+        ImageDraw.Draw(big).rounded_rectangle((0, 0, PILL_W * 4 - 1, PILL_H * 4 - 1), radius=PILL_H * 2, fill=FIELD)
+        self.pill_photo = ImageTk.PhotoImage(big.resize((PILL_W, PILL_H), Image.LANCZOS))
+        self.pill_item = self.back_canvas.create_image(0, 0, image=self.pill_photo, anchor="nw")
         self.back.bind("<Motion>", self.back_hover)
         self.back.bind("<ButtonPress-1>", self.back_press)
         self.back.bind("<B1-Motion>", self.back_drag)
@@ -169,13 +176,17 @@ class Overlay:
         self.spk_btn = IconButton(row, "speaker_off", lambda: self.toggle_speaker(), BG, size=30)
         self.spk_btn.pack(side="right")
         self.update_voice_buttons()
-        self.entry = tk.Entry(row, bg=FIELD, fg=FG, insertbackground=FG, font=FONT,
+        # The question box: a rounded pill of fixed width. Its grey shape is drawn on the backing
+        # window (so its edges blend smoothly); this transparent frame only holds the text field.
+        self.pill = tk.Frame(row, width=PILL_W, height=PILL_H, bg=BG)
+        self.pill.pack(side="left", padx=(2, 0))
+        self.pill.pack_propagate(False)
+        self.entry = tk.Entry(self.pill, bg=BG, fg=FG, insertbackground=FG, font=FONT,
                               bd=0, relief="flat", highlightthickness=0,
                               # keep the same colours when disabled (while waiting for an answer)
-                              disabledbackground=FIELD, disabledforeground=DIM,
-                              readonlybackground=FIELD, selectbackground="#555a70", selectforeground=FG)
-        self.entry.pack(side="left", fill="x", expand=True, ipady=0, padx=(2, 0))
-        self.entry.config(highlightthickness=4, highlightbackground=FIELD, highlightcolor=FIELD)  # inner padding
+                              disabledbackground=BG, disabledforeground=DIM,
+                              readonlybackground=BG, selectbackground="#555a70", selectforeground=FG)
+        self.entry.pack(fill="x", expand=True, padx=PILL_H // 2)
 
         # Invisible strips along every edge and corner, like a normal window frame.
         cursors = {"n": "sb_v_double_arrow", "s": "sb_v_double_arrow",
@@ -263,13 +274,34 @@ class Overlay:
                ("w" if event.x < m else "e" if event.x > w - m else "")
         return edge
 
+    def in_pill(self, event):
+        x, y = self.back_canvas.coords(self.pill_item)
+        return x <= event.x <= x + PILL_W and y <= event.y <= y + PILL_H
+
+    def sync_pill(self):
+        """Move the grey pill on the backing window to sit exactly under the text field."""
+        self.root.update_idletasks()
+        x = y = 0
+        widget = self.pill
+        while widget is not self.root:   # add up positions inside each parent (window position doesn't matter)
+            x, y = x + widget.winfo_x(), y + widget.winfo_y()
+            widget = widget.master
+        self.back_canvas.coords(self.pill_item, x, y)
+
     def back_hover(self, event):
+        if self.in_pill(event):
+            self.back.config(cursor="xterm")
+            return
         cursors = {"n": "sb_v_double_arrow", "s": "sb_v_double_arrow", "e": "sb_h_double_arrow",
                    "w": "sb_h_double_arrow", "nw": "size_nw_se", "se": "size_nw_se",
                    "ne": "size_ne_sw", "sw": "size_ne_sw", "": "fleur"}
         self.back.config(cursor=cursors[self.back_edge(event)])
 
     def back_press(self, event):
+        if self.in_pill(event):   # a click on the question box (between letters): just put the cursor there
+            self.back_mode = "pill"
+            self.focus()
+            return
         self.back_mode = self.back_edge(event)
         if self.back_mode:
             self.start_resize(event, self.back_mode)
@@ -277,6 +309,8 @@ class Overlay:
             self.start_drag(event)   # empty space: drag the whole bar
 
     def back_drag(self, event):
+        if self.back_mode == "pill":
+            return
         if self.back_mode:
             self.do_resize(event)
         else:
@@ -537,6 +571,7 @@ class Overlay:
         self.back.geometry(geometry)
         if self.root.state() != "withdrawn":
             self.stack_back()
+        self.root.after_idle(self.sync_pill)
 
     def start_drag(self, event):
         self.drag_offset = (event.x_root - self.root.winfo_x(), event.y_root - self.root.winfo_y())
