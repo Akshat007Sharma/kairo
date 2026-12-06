@@ -179,7 +179,7 @@ class Overlay:
         # The question box: a rounded pill of fixed width. Its grey shape is drawn on the backing
         # window (so its edges blend smoothly); this transparent frame only holds the text field.
         self.pill = tk.Frame(row, width=PILL_W, height=PILL_H, bg=BG)
-        self.pill.pack(side="left", padx=(2, 0))
+        self.pill.pack(side="left", expand=True, padx=(110, 0))   # centred on the bar (110 = width of the icons on the right)
         self.pill.pack_propagate(False)
         self.entry = tk.Entry(self.pill, bg=BG, fg=FG, insertbackground=FG, font=FONT,
                               bd=0, relief="flat", highlightthickness=0,
