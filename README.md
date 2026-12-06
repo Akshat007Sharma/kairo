@@ -73,6 +73,7 @@ Click the gear on the bar, or right-click the tray icon and choose **Settings**.
 | `text_opacity` | How solid the words are (default 1.0, minimum 0.4). |
 | `max_image_width` | Screenshots wider than this are shrunk before sending. |
 | `max_answer_tokens` | Upper limit on answer length. |
+| `history_exchanges` | How many earlier question/answer pairs are sent with each new question (default 4). Older ones stay on screen, but the model stops seeing them, so long sessions don't get more expensive. |
 | `system_prompt` | The instructions the model gets before your question. |
 
 ## Files
@@ -91,4 +92,6 @@ Click the gear on the bar, or right-click the tray icon and choose **Settings**.
 
 - Groq counts each image as about 2,048 input tokens, and every question sends one image. The rate-limit table on Groq's docs shows 8K tokens/minute for this model, so expect roughly 3 questions a minute before hitting a rate limit. When that happens the Groq library first retries twice by itself; if it still fails, Kairo tells you which limit you hit and how long to wait. Check your real limits at https://console.groq.com/settings/limits
 - Only the main monitor is captured.
+- Real token counts for every answer are written to `%APPDATA%\Kairo\usage.log` (prompt, answer, total, and whether a screenshot was sent).
+- The "same screen" check compares a small grey copy of the screen (taskbar ignored) and counts clearly changed pixels, so a new bullet or one changed word counts as a change.
 - On Groq's free tier, check their data policy before sending anything private.
