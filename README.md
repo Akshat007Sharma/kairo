@@ -55,7 +55,8 @@ From a terminal instead (shows errors live):
 ## Settings window
 
 Click the gear on the bar, or right-click the tray icon and choose **Settings**. Changes apply straight away and are remembered (in `%APPDATA%\Kairo\window.json`, which wins over `config.json` for these):
-- **Bar opacity** slider (30% to 100%).
+- **Background** slider (10% to 100%): how see-through the dark background is.
+- **Words** slider (40% to 100%): how solid the words, icons and question box are. The two are separate: the bar is two windows stacked on top of each other (a dark backing window, and the words window in front whose empty parts are fully transparent). Click any empty part of the bar to drag it; its edges resize it.
 - **Read answers aloud** on/off.
 - **Skip the screenshot on short follow-ups** on/off.
 - Buttons for **Change Groq key**, **Backup key** and **Remove key**.
@@ -68,7 +69,8 @@ Click the gear on the bar, or right-click the tray icon and choose **Settings**.
 | `hotkey` | e.g. `ctrl+alt+k`, `ctrl+shift+space`, `alt+f9`. Modifiers: ctrl, alt, shift, win. |
 | `capture_when` | `ask` (default): new screenshot with every question. `hotkey`: one screenshot when the hotkey is pressed, reused for follow-ups. |
 | `hotkey_while_open` | `new_chat` (default) or `keep_chat`. |
-| `opacity` | How solid the bar is: 1.0 is fully solid, lower is more see-through (default 0.78). |
+| `opacity` | How solid the background is: 1.0 is fully solid, lower is more see-through (default 0.78). |
+| `text_opacity` | How solid the words are (default 1.0, minimum 0.4). |
 | `max_image_width` | Screenshots wider than this are shrunk before sending. |
 | `max_answer_tokens` | Upper limit on answer length. |
 | `system_prompt` | The instructions the model gets before your question. |

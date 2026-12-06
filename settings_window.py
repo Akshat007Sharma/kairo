@@ -13,7 +13,8 @@ from setup_window import ACCENT, BG, BLUE, BODY, BOLD, DIM, FG, SMALL, TITLE, bu
 
 WIN = "#1f1f23"   # window background; the panels on it use BG
 TRACK = "#3c3c42"
-MIN_OPACITY = 0.30   # never let the bar become invisible
+MIN_OPACITY = 0.10        # background can get very see-through
+MIN_TEXT_OPACITY = 0.40   # but the words must stay readable
 
 
 class Slider(tk.Canvas):
@@ -102,13 +103,11 @@ class SettingsWindow:
         tk.Label(pad, text="Settings", bg=WIN, fg=FG, font=TITLE).pack(anchor="w", padx=4, pady=(0, 10))
 
         card = self.section(pad, "Appearance")
-        row = tk.Frame(card, bg=BG)
-        row.pack(fill="x")
-        tk.Label(row, text="Bar opacity", bg=BG, fg=FG, font=BODY).pack(side="left")
-        self.percent = tk.Label(row, text="", bg=BG, fg=DIM, font=BODY, width=5, anchor="e")
-        self.percent.pack(side="right")
-        Slider(card, MIN_OPACITY, 1.0, state["opacity"], self.opacity_changed).pack(anchor="w", pady=(4, 0))
-        self.percent.config(text=f"{round(state['opacity'] * 100)}%")
+        self.percent = self.slider_row(card, "Background", MIN_OPACITY, state["opacity"], "opacity")
+        self.text_percent = self.slider_row(card, "Words", MIN_TEXT_OPACITY, state["text_opacity"], "text_opacity",
+                                            top=10)
+        tk.Label(card, text="Each one changes only its own part of the bar.", bg=BG, fg=DIM,
+                 font=SMALL).pack(anchor="w", pady=(4, 0))
 
         card = self.section(pad, "Answers")
         self.switch(card, "Read answers aloud", state["speak"], hooks["speak"])
@@ -174,9 +173,18 @@ class SettingsWindow:
         if note:
             tk.Label(parent, text=note, bg=BG, fg=DIM, font=SMALL, wraplength=360, justify="left").pack(anchor="w", pady=(0, 6))
 
-    def opacity_changed(self, value):
-        self.percent.config(text=f"{round(value * 100)}%")
-        self.hooks["opacity"](value)
+    def slider_row(self, card, text, lo, value, hook, top=0):
+        row = tk.Frame(card, bg=BG)
+        row.pack(fill="x", pady=(top, 0))
+        tk.Label(row, text=text, bg=BG, fg=FG, font=BODY).pack(side="left")
+        percent = tk.Label(row, text=f"{round(value * 100)}%", bg=BG, fg=DIM, font=BODY, width=5, anchor="e")
+        percent.pack(side="right")
+
+        def changed(v):
+            percent.config(text=f"{round(v * 100)}%")
+            self.hooks[hook](v)
+        Slider(card, lo, 1.0, value, changed).pack(anchor="w", pady=(2, 0))
+        return percent
 
     def run(self, name):
         self.hooks[name]()

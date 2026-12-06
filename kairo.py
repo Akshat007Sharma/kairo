@@ -28,7 +28,7 @@ from voice import Recorder, Speaker, speech_text, transcribe
 from keystore import KEY_FILE, delete_key, key_source, load_key
 from tkinter import messagebox
 from screen_check import fingerprint, mentions_screen, needs_screenshot, screen_changed
-from settings_window import MIN_OPACITY, SettingsWindow
+from settings_window import MIN_OPACITY, MIN_TEXT_OPACITY, SettingsWindow
 from icons import IconButton
 from setup_window import SetupWindow
 
@@ -41,7 +41,15 @@ user32 = ctypes.windll.user32
 LAYOUT_FILE = KEY_FILE.parent / "window.json"   # remembers where you put the bar and how big it is
 MIN_W, MIN_H = 360, 110
 
-BG, FG, DIM, ACCENT = "#2a2a2e", "#ececec", "#9a9a9f", "#3c3c42"   # dark grey, Cluely-style
+FG, DIM, ACCENT = "#ececec", "#9a9a9f", "#3c3c42"
+# The bar is two windows stacked exactly on top of each other, so background and words fade separately:
+#   - a plain dark "backing" window behind (its see-through level = the Background slider)
+#   - the window with the words in front. Every pixel of colour KEY in it is made fully
+#     transparent by Windows, so only words, icons and chips are drawn (its level = the Words slider).
+# KEY is one step away from the backing colour, so the soft edges of letters blend into it cleanly.
+BACK_BG = "#2a2a2e"
+BG = KEY = "#2a2a2f"
+FIELD = "#34343a"     # the question box, so it stays visible and clickable
 FONT = ("Segoe UI Variable Text Semibold", 12)   # the Windows 11 UI font; semibold stays readable on a see-through bar
 SMALL = ("Segoe UI Variable Text Semibold", 9)
 
@@ -86,6 +94,8 @@ class Overlay:
             self.speak_on = saved.get("speak", False)
             if "opacity" in saved:  # settings you changed in the settings window win over config.json
                 CONFIG["opacity"] = min(1.0, max(MIN_OPACITY, float(saved["opacity"])))
+            if "text_opacity" in saved:
+                CONFIG["text_opacity"] = min(1.0, max(MIN_TEXT_OPACITY, float(saved["text_opacity"])))
             if "skip" in saved:
                 CONFIG["skip_screenshot_for_replies"] = bool(saved["skip"])
         except Exception:
@@ -102,8 +112,21 @@ class Overlay:
         self.root = tk.Tk()
         self.root.overrideredirect(True)        # no title bar or borders
         self.root.attributes("-topmost", True)  # always on top
-        self.root.attributes("-alpha", CONFIG["opacity"])  # 1.0 = solid, lower = more see-through
+        self.root.attributes("-transparentcolor", KEY)  # KEY-coloured pixels are see-through (and click-through)
         self.root.configure(bg=BG)
+        CONFIG.setdefault("text_opacity", 1.0)
+        self.vis = 0.0   # 0 = hidden, 1 = fully shown (multiplied with both sliders)
+
+        # The dark backing window. Clicks that fall through the front window land here.
+        self.back = tk.Toplevel(self.root)
+        self.back.overrideredirect(True)
+        self.back.attributes("-topmost", True)
+        self.back.configure(bg=BACK_BG)
+        self.back.withdraw()
+        self.back.bind("<Motion>", self.back_hover)
+        self.back.bind("<ButtonPress-1>", self.back_press)
+        self.back.bind("<B1-Motion>", self.back_drag)
+        self.back.bind("<ButtonRelease-1>", self.back_release)
 
         # Header: "Kairo" on the left, a chip with the current question / hint on the right.
         header = tk.Frame(self.root, bg=BG)
@@ -146,12 +169,13 @@ class Overlay:
         self.spk_btn = IconButton(row, "speaker_off", lambda: self.toggle_speaker(), BG, size=30)
         self.spk_btn.pack(side="right")
         self.update_voice_buttons()
-        self.entry = tk.Entry(row, bg=BG, fg=FG, insertbackground=FG, font=FONT,
+        self.entry = tk.Entry(row, bg=FIELD, fg=FG, insertbackground=FG, font=FONT,
                               bd=0, relief="flat", highlightthickness=0,
                               # keep the same colours when disabled (while waiting for an answer)
-                              disabledbackground=BG, disabledforeground=DIM,
-                              readonlybackground=BG, selectbackground="#555a70", selectforeground=FG)
-        self.entry.pack(side="left", fill="x", expand=True, ipady=6, padx=(4, 0))
+                              disabledbackground=FIELD, disabledforeground=DIM,
+                              readonlybackground=FIELD, selectbackground="#555a70", selectforeground=FG)
+        self.entry.pack(side="left", fill="x", expand=True, ipady=3, padx=(2, 0))
+        self.entry.config(highlightthickness=5, highlightbackground=FIELD, highlightcolor=FIELD)  # inner padding
 
         # Invisible strips along every edge and corner, like a normal window frame.
         cursors = {"n": "sb_v_double_arrow", "s": "sb_v_double_arrow",
@@ -204,19 +228,71 @@ class Overlay:
         if self.settings is not None and self.settings.alive():
             self.settings.bring_forward()
             return
-        state = {"opacity": CONFIG["opacity"], "speak": self.speak_on, "hotkey": CONFIG["hotkey"],
+        state = {"opacity": CONFIG["opacity"], "text_opacity": CONFIG["text_opacity"], "speak": self.speak_on, "hotkey": CONFIG["hotkey"],
                  "skip": CONFIG.get("skip_screenshot_for_replies", True)}
-        hooks = {"opacity": self.apply_opacity, "speak": self.set_speak, "skip": self.set_skip,
+        hooks = {"opacity": self.apply_opacity, "text_opacity": self.apply_text_opacity, "speak": self.set_speak, "skip": self.set_skip,
                  "change_key": lambda: self.open_setup("key"),
                  "backup_key": lambda: self.open_setup("backup"),
                  "remove_key": self.remove_key}
         self.settings = SettingsWindow(self.root, state, hooks)
 
     def apply_opacity(self, value):
+        """Background slider: only the dark backing window changes."""
         CONFIG["opacity"] = value
-        if self.root.state() != "withdrawn":
-            self.root.attributes("-alpha", value)  # the bar changes while you drag the slider
+        self.set_alpha(self.vis)   # the bar changes while you drag the slider
         self.save_layout()
+
+    def apply_text_opacity(self, value):
+        """Words slider: only the front window (words, icons, question box) changes."""
+        CONFIG["text_opacity"] = value
+        self.set_alpha(self.vis)
+        self.save_layout()
+
+    def set_alpha(self, vis):
+        """Show both windows at `vis` (0..1) of their slider levels."""
+        self.vis = vis
+        self.root.attributes("-alpha", vis * CONFIG["text_opacity"])
+        self.back.attributes("-alpha", vis * CONFIG["opacity"])
+
+    # ---------- the backing window: clicks on empty parts of the bar land here ----------
+
+    def back_edge(self, event):
+        """Which edge/corner the mouse is on ("" = the middle)."""
+        w, h, m = self.back.winfo_width(), self.back.winfo_height(), 7
+        edge = ("n" if event.y < m else "s" if event.y > h - m else "") + \
+               ("w" if event.x < m else "e" if event.x > w - m else "")
+        return edge
+
+    def back_hover(self, event):
+        cursors = {"n": "sb_v_double_arrow", "s": "sb_v_double_arrow", "e": "sb_h_double_arrow",
+                   "w": "sb_h_double_arrow", "nw": "size_nw_se", "se": "size_nw_se",
+                   "ne": "size_ne_sw", "sw": "size_ne_sw", "": "fleur"}
+        self.back.config(cursor=cursors[self.back_edge(event)])
+
+    def back_press(self, event):
+        self.back_mode = self.back_edge(event)
+        if self.back_mode:
+            self.start_resize(event, self.back_mode)
+        else:
+            self.start_drag(event)   # empty space: drag the whole bar
+
+    def back_drag(self, event):
+        if self.back_mode:
+            self.do_resize(event)
+        else:
+            self.do_drag(event)
+
+    def back_release(self, event):
+        self.save_layout()
+        self.stack_back()
+        if self.entry.cget("state") == "normal":
+            self.focus()
+
+    def stack_back(self):
+        """Keep the backing window directly under the words window, never above it."""
+        front = user32.GetParent(self.root.winfo_id())
+        back = user32.GetParent(self.back.winfo_id())
+        user32.SetWindowPos(back, front, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010)  # NOSIZE | NOMOVE | NOACTIVATE
 
     def set_speak(self, on):
         self.speak_on = on
@@ -277,7 +353,7 @@ class Overlay:
         verb = "Captured" if CONFIG["capture_when"] == "hotkey" else "Ready"
         self.status.config(text=f"{verb}: " + (title[:45] or "screen"))
         if was_visible:
-            self.root.attributes("-alpha", CONFIG["opacity"])
+            self.set_alpha(1.0)
             self.y_offset = 0
             self.place_window()
             self.focus()
@@ -332,30 +408,30 @@ class Overlay:
     def fade_in(self):
         """Fade in while sliding up a few pixels."""
         self.y_offset = 14
-        self.root.attributes("-alpha", 0.0)
+        self.set_alpha(0.0)
+        self.back.deiconify()
         self.root.deiconify()
         self.round_corners()
         self.place_window()
         self.focus()
-        target = CONFIG["opacity"]
-
         def step(t):
             ease = 1 - (1 - t) ** 3  # starts fast, settles gently
-            self.root.attributes("-alpha", target * ease)
+            self.set_alpha(ease)
             self.y_offset = round(14 * (1 - ease))
             self.place_window()
         self.animate(170, step)
 
     def fade_out(self):
-        start_alpha = float(self.root.attributes("-alpha"))
+        start = self.vis
 
         def step(t):
-            self.root.attributes("-alpha", start_alpha * (1 - t))
+            self.set_alpha(start * (1 - t))
             self.y_offset = round(10 * t)
             self.place_window()
 
         def done():
             self.root.withdraw()
+            self.back.withdraw()
             self.y_offset = 0
             if self.previous_window:
                 user32.SetForegroundWindow(self.previous_window)  # back to your slides
@@ -429,10 +505,12 @@ class Overlay:
         self.dot.config(fg=FG)
 
     def round_corners(self):
-        """Ask Windows 11 for smooth rounded corners. Needs the real top-level window handle."""
-        hwnd = user32.GetParent(self.root.winfo_id())
+        """Ask Windows 11 for smooth rounded corners on the backing window. Needs the real top-level handle."""
+        hwnd = user32.GetParent(self.back.winfo_id())
         corner = ctypes.c_int(2)  # DWMWCP_ROUND
         ctypes.windll.dwmapi.DwmSetWindowAttribute(hwnd, 33, ctypes.byref(corner), ctypes.sizeof(corner))
+        ex = user32.GetWindowLongW(hwnd, -20)
+        user32.SetWindowLongW(hwnd, -20, ex | 0x08000000)   # WS_EX_NOACTIVATE: clicking it never steals focus
 
     def work_area(self):
         work = ctypes.wintypes.RECT()
@@ -454,7 +532,11 @@ class Overlay:
         # keep it fully on screen
         left = max(work.left, min(left, work.right - width))
         bottom = max(work.top + height, min(bottom, work.bottom))
-        self.root.geometry(f"{width}x{height}+{left}+{bottom - height + self.y_offset}")
+        geometry = f"{width}x{height}+{left}+{bottom - height + self.y_offset}"
+        self.root.geometry(geometry)
+        self.back.geometry(geometry)
+        if self.root.state() != "withdrawn":
+            self.stack_back()
 
     def start_drag(self, event):
         self.drag_offset = (event.x_root - self.root.winfo_x(), event.y_root - self.root.winfo_y())
@@ -497,7 +579,7 @@ class Overlay:
             LAYOUT_FILE.write_text(json.dumps({
                 "width": self.width, "height": self.user_height,
                 "left": self.left, "bottom": self.bottom, "speak": self.speak_on,
-                "opacity": CONFIG["opacity"],
+                "opacity": CONFIG["opacity"], "text_opacity": CONFIG["text_opacity"],
                 "skip": CONFIG.get("skip_screenshot_for_replies", True)}), encoding="utf-8")
         except OSError:
             pass
@@ -556,11 +638,11 @@ class Overlay:
         Making it transparent (instead of hiding it) is instant and keeps keyboard focus.
         """
         self.anim_id += 1
-        self.root.attributes("-alpha", 0.0)
+        self.set_alpha(0.0)
         self.root.update()
         time.sleep(0.06)  # let Windows draw one frame without the bar
         shot = grab_screen_as_base64(CONFIG["max_image_width"])
-        self.root.attributes("-alpha", CONFIG["opacity"])
+        self.set_alpha(1.0)
         return shot
 
     def ask_in_background(self, session, question, screenshot, text_only=False, retry_shot=""):
