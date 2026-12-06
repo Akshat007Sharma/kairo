@@ -6,7 +6,7 @@ Press a hotkey, ask a typed question about what's on your screen, get the answer
 
 1. `Ctrl+Alt+K` opens the bar. Nothing is captured yet.
 2. You type a question and press Enter. At that moment Kairo hides the bar for a split second, takes a fresh screenshot of your main monitor (in memory only, never saved), and sends it with your question to Groq.
-3. Every follow-up gets its own fresh screenshot, so it always sees what is on screen *now*. Earlier screenshots are dropped from the chat (only the text is kept).
+3. Short replies like "next", "ok", "got it" or "explain that again" skip the screenshot and send text only (saves your Groq limit; the status chip says "No new screenshot"). Anything else, or anything that mentions the screen ("this slide", "look again"), gets a fresh screenshot. Turn this off with `"skip_screenshot_for_replies": false`. Every other follow-up gets its own fresh screenshot, so it always sees what is on screen *now*. Earlier screenshots are dropped from the chat (only the text is kept).
 4. `Esc` closes the bar, throws the chat away, and gives focus back to the app you were in.
 5. Pressing the hotkey while the bar is open starts a fresh chat with a new screenshot.
    To keep the open chat instead, set `"hotkey_while_open": "keep_chat"` in `config.json`.

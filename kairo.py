@@ -27,6 +27,7 @@ from markdown_view import MarkdownWriter
 from voice import Recorder, Speaker, speech_text, transcribe
 from keystore import KEY_FILE, delete_key, key_source, load_key
 from tkinter import messagebox
+from screen_check import needs_screenshot
 from setup_window import SetupWindow
 
 CONFIG = json.loads((Path(__file__).parent / "config.json").read_text(encoding="utf-8"))
@@ -495,15 +496,20 @@ class Overlay:
             return
         session = self.session
         self.speaker.stop()
+        text_only = False
         if CONFIG["capture_when"] == "ask":
-            screenshot = self.capture_now()  # a fresh picture, taken right now
+            # A short reply like "next" or "ok" is about the last answer, not the screen: skip the screenshot.
+            skip = (CONFIG.get("skip_screenshot_for_replies", True)
+                    and not needs_screenshot(question, len(session.messages) > 1))
+            screenshot = "" if skip else self.capture_now()  # otherwise a fresh picture, taken right now
+            text_only = skip
         else:
             screenshot = session.screenshot_b64 if len(session.messages) == 1 else ""
         self.entry.delete(0, "end")
         self.entry.config(state="disabled")
         self.thinking, self.think_i, self.think_q = True, 0, question
         self.think_tick()
-        threading.Thread(target=self.ask_in_background, args=(session, question, screenshot),
+        threading.Thread(target=self.ask_in_background, args=(session, question, screenshot, text_only),
                          daemon=True).start()
 
     def capture_now(self) -> str:
@@ -519,11 +525,11 @@ class Overlay:
         self.root.attributes("-alpha", CONFIG["opacity"])
         return shot
 
-    def ask_in_background(self, session, question, screenshot):
+    def ask_in_background(self, session, question, screenshot, text_only=False):
         """Worker thread. Never touch Tk here, only the queue."""
         try:
             answer = session.ask(
-                question, screenshot,
+                question, screenshot, text_only=text_only,
                 on_text=lambda t: self.events.put(("partial", session, t)))
         except groq.RateLimitError as e:  # Groq said "too many requests" even after its own 2 retries
             answer = "Error: " + rate_limit_message(e)
@@ -582,6 +588,8 @@ class Overlay:
                     if self.speak_on and not answer.startswith("Error:"):
                         self.speaker.speak(speech_text(answer))
                     note = "Backup model: " if getattr(session, "used_backup", False) else ""
+                    if getattr(session, "text_only_last", False):
+                        note += "No new screenshot: "
                     self.status.config(text=note + question[:60 - len(note)] + ("…" if len(question) > 60 - len(note) else ""))
                     self.entry.config(state="normal")
                     self.entry.focus_force()

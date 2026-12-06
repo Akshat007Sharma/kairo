@@ -15,7 +15,13 @@ class ChatSession:
         self.messages = [{"role": "system", "content": config["system_prompt"]}]
         self.used_backup = False  # True if the last answer came from the backup model
 
-    def ask(self, question: str, screenshot_b64: str = "", on_text=None) -> str:
+    def strip_images(self):
+        """Forget old screenshots (they are re-sent, and counted, with every request)."""
+        for m in self.messages:
+            if m["role"] == "user" and isinstance(m["content"], list):
+                m["content"] = m["content"][0]["text"]
+
+    def ask(self, question: str, screenshot_b64: str = "", on_text=None, text_only: bool = False) -> str:
         """Send a question and return the full answer. Runs in a worker thread.
 
         screenshot_b64: a fresh screenshot to send with this question (optional).
@@ -23,16 +29,17 @@ class ChatSession:
         """
         if screenshot_b64:
             # Older screenshots are stale and cost ~2K tokens each, so keep only the newest.
-            for m in self.messages:
-                if m["role"] == "user" and isinstance(m["content"], list):
-                    m["content"] = m["content"][0]["text"]
+            self.strip_images()
             content = [
                 {"type": "text", "text": question},
                 {"type": "image_url",
                  "image_url": {"url": f"data:image/jpeg;base64,{screenshot_b64}"}},
             ]
         else:
+            if text_only:
+                self.strip_images()  # no screen needed: send text only, so no image tokens are used
             content = question
+        self.text_only_last = text_only and not screenshot_b64  # shown in the status chip
         self.messages.append({"role": "user", "content": content})
 
         client = Groq(api_key=load_key())

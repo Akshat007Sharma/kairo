@@ -3,6 +3,7 @@
   "hotkey": "ctrl+alt+k",
   "hotkey_while_open": "new_chat",
   "capture_when": "ask",
+  "skip_screenshot_for_replies": true,
   "max_image_width": 1600,
   "max_answer_tokens": 800,
   "opacity": 0.78,
