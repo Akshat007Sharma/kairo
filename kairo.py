@@ -157,7 +157,7 @@ class Overlay:
 
         # Input row at the bottom: question box + "Submit" label.
         row = tk.Frame(self.root, bg=BG)
-        row.pack(side="bottom", fill="x", padx=12, pady=(4, 12))
+        row.pack(side="bottom", fill="x", padx=12, pady=(2, 10))
         send = IconButton(row, "send", lambda: self.on_submit(), BG, size=30, disc="#5b8def")
         send.pack(side="right", padx=(8, 2))
         # Resize by dragging the little corner handle.
@@ -174,8 +174,8 @@ class Overlay:
                               # keep the same colours when disabled (while waiting for an answer)
                               disabledbackground=FIELD, disabledforeground=DIM,
                               readonlybackground=FIELD, selectbackground="#555a70", selectforeground=FG)
-        self.entry.pack(side="left", fill="x", expand=True, ipady=3, padx=(2, 0))
-        self.entry.config(highlightthickness=5, highlightbackground=FIELD, highlightcolor=FIELD)  # inner padding
+        self.entry.pack(side="left", fill="x", expand=True, ipady=0, padx=(2, 0))
+        self.entry.config(highlightthickness=4, highlightbackground=FIELD, highlightcolor=FIELD)  # inner padding
 
         # Invisible strips along every edge and corner, like a normal window frame.
         cursors = {"n": "sb_v_double_arrow", "s": "sb_v_double_arrow",
