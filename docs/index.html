@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kairo: ask your screen a question</title>
+<meta name="description" content="Kairo is a small always-on-top bar for Windows. Press a hotkey, ask about whatever is on your screen, and get a short answer without switching windows.">
+<link rel="icon" href="favicon.png">
+<style>
+  :root {
+    --bg: #1f1f23;
+    --panel: #2a2a2e;
+    --panel-2: #3c3c42;
+    --text: #ececec;
+    --dim: #9a9a9f;
+    --blue: #5b8def;
+    --blue-hi: #7aa2f7;
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font: 17px/1.6 "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif;
+  }
+  a { color: var(--blue-hi); }
+  .wrap { max-width: 920px; margin: 0 auto; padding: 0 24px; }
+
+  nav { display: flex; align-items: center; justify-content: space-between; padding: 22px 0; }
+  .brand { display: flex; align-items: center; gap: 10px; font-weight: 600; font-size: 19px; color: var(--text); text-decoration: none; }
+  .brand img { width: 34px; height: 34px; border-radius: 9px; }
+  nav .links a { color: var(--dim); text-decoration: none; margin-left: 22px; font-size: 15px; transition: color .2s; }
+  nav .links a:hover { color: var(--text); }
+
+  /* buttons: rounded, rise a little on hover */
+  .btn {
+    display: inline-block; padding: 14px 28px; border-radius: 14px; font-weight: 600; font-size: 17px;
+    text-decoration: none; transition: transform .2s ease, box-shadow .2s ease, background .2s ease;
+  }
+  .btn.primary { background: var(--blue); color: #fff; }
+  .btn.primary:hover { background: var(--blue-hi); transform: translateY(-4px); box-shadow: 0 12px 24px rgba(0,0,0,.45); }
+  .btn.primary:active { transform: translateY(0); box-shadow: none; filter: brightness(.85); }
+  .btn.ghost { background: var(--panel-2); color: var(--dim); cursor: default; }
+
+  .hero { text-align: center; padding: 56px 0 30px; animation: rise .8s ease both; }
+  .hero img.logo { width: 108px; height: 108px; border-radius: 26px; box-shadow: 0 16px 40px rgba(0,0,0,.45); }
+  h1 { font-size: clamp(34px, 6vw, 54px); line-height: 1.1; margin: 26px 0 14px; letter-spacing: -.02em; }
+  .sub { color: var(--dim); font-size: 19px; max-width: 600px; margin: 0 auto 32px; }
+  .cta { display: flex; gap: 14px; justify-content: center; flex-wrap: wrap; }
+  .fine { color: var(--dim); font-size: 14px; margin-top: 16px; }
+
+  /* the illustrated bar */
+  .stage { margin: 46px auto 10px; max-width: 700px; animation: rise 1s .2s ease both; }
+  .bar {
+    background: rgba(42,42,46,.92); border: 1px solid #3c3c42; border-radius: 18px;
+    padding: 14px 18px 16px; box-shadow: 0 24px 60px rgba(0,0,0,.55); text-align: left;
+  }
+  .bar .head { display: flex; align-items: center; gap: 8px; color: var(--text); font-weight: 600; font-size: 14px; }
+  .bar .chip { margin-left: auto; background: var(--panel-2); border-radius: 10px; padding: 2px 10px; font-size: 12px; color: var(--dim); font-weight: 500; }
+  .bar .answer { margin: 14px 0 12px; min-height: 3.4em; color: var(--text); font-size: 16px; }
+  .bar .answer b { color: #fff; }
+  .bar .input { background: #1d1d21; border-radius: 12px; padding: 10px 14px; color: var(--dim); font-size: 15px; }
+  .bar .input span { color: var(--text); }
+  .caret { display: inline-block; width: 2px; height: 1em; background: var(--text); margin-left: 2px; vertical-align: -2px; animation: blink 1s steps(1) infinite; }
+  .cap { color: var(--dim); font-size: 13px; text-align: center; margin-top: 12px; }
+
+  section { padding: 64px 0 8px; }
+  h2 { font-size: 30px; margin: 0 0 8px; letter-spacing: -.01em; }
+  .lead { color: var(--dim); margin: 0 0 28px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 16px; }
+  .card {
+    background: var(--panel); border-radius: 18px; padding: 22px; transition: transform .25s ease, box-shadow .25s ease;
+  }
+  .card:hover { transform: translateY(-5px); box-shadow: 0 14px 30px rgba(0,0,0,.4); }
+  .card .num { color: var(--blue-hi); font-weight: 700; font-size: 14px; letter-spacing: .08em; }
+  .card h3 { margin: 6px 0 6px; font-size: 20px; }
+  .card p { margin: 0; color: var(--dim); font-size: 15.5px; }
+  kbd { background: var(--panel-2); border-radius: 6px; padding: 1px 7px; font: 14px "Cascadia Mono", Consolas, monospace; color: var(--text); }
+
+  ul.plain { padding-left: 20px; color: var(--dim); }
+  ul.plain li { margin: 8px 0; }
+  ul.plain b { color: var(--text); }
+
+  details { background: var(--panel); border-radius: 14px; padding: 16px 20px; margin: 10px 0; }
+  summary { cursor: pointer; font-weight: 600; }
+  details p { color: var(--dim); margin: 10px 0 0; }
+
+  footer { padding: 64px 0 40px; color: var(--dim); font-size: 14px; text-align: center; }
+
+  @keyframes rise { from { opacity: 0; transform: translateY(18px); } to { opacity: 1; transform: none; } }
+  @keyframes blink { 50% { opacity: 0; } }
+  @media (max-width: 600px) {
+    nav .links { display: none; }
+    .bar .chip { display: none; }
+    .wrap { padding: 0 18px; }
+    .btn { padding: 13px 22px; }
+  }
+  @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <nav>
+    <a class="brand" href="#"><img src="logo.png" alt="">Kairo</a>
+    <div class="links"><a href="#how">How it works</a><a href="#setup">Setup</a><a href="#privacy">Privacy</a><a href="#faq">FAQ</a></div>
+  </nav>
+
+  <header class="hero">
+    <img class="logo" src="logo.png" alt="Kairo logo">
+    <h1>Ask your screen a question.</h1>
+    <p class="sub">Press a hotkey, type what you want to know about the slide, PDF or code in front of you, and read the answer without switching windows.</p>
+    <div class="cta">
+      <!-- Placeholder: points at the GitHub release page, which works once the repo is public and a release exists. -->
+      <a class="btn primary" id="download" href="https://github.com/Akshat007Sharma/kairo/releases/latest">Download for Windows</a>
+      <span class="btn ghost">macOS: coming soon</span>
+    </div>
+    <p class="fine">Free. Needs your own free Groq API key. Built for studying, tested on Windows 11.</p>
+
+    <div class="stage">
+      <div class="bar">
+        <div class="head">● Kairo <span class="chip">Ready: Lecture 7 slides</span></div>
+        <div class="answer" id="answer"></div>
+        <div class="input"><span id="typed"></span><i class="caret"></i></div>
+      </div>
+      <p class="cap">Illustration of the bar. A real screen recording goes here.</p>
+    </div>
+  </header>
+
+  <section id="how">
+    <h2>How it works</h2>
+    <p class="lead">Nothing is captured until you ask.</p>
+    <div class="grid">
+      <div class="card"><div class="num">1</div><h3>Press the hotkey</h3><p><kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>K</kbd> opens a small translucent bar at the bottom of your screen. You can drag it, resize it and minimize it.</p></div>
+      <div class="card"><div class="num">2</div><h3>Type or speak</h3><p>Ask about whatever is on screen. You can also use the mic button, and switch on spoken answers when you want them.</p></div>
+      <div class="card"><div class="num">3</div><h3>Read the answer</h3><p>Quick questions get one line. Ask it to explain something and it teaches one step at a time, with small text diagrams, and waits for you to say “next”.</p></div>
+    </div>
+  </section>
+
+  <section id="setup">
+    <h2>Setup takes two minutes</h2>
+    <p class="lead">Kairo uses a free API key from Groq. The first time you open it, a short guide with a slideshow shows exactly where to click.</p>
+    <ul class="plain">
+      <li>Download and unzip Kairo, then run it. It lives in your system tray.</li>
+      <li>Make a free account at <a href="https://console.groq.com/keys">console.groq.com</a> and create an API key.</li>
+      <li>Paste the key into Kairo. It checks the key and saves it on your PC only.</li>
+      <li>Optional: add a free OpenRouter key as a backup for when Groq asks you to wait.</li>
+    </ul>
+  </section>
+
+  <section id="privacy">
+    <h2>Privacy, in plain words</h2>
+    <p class="lead">You should know exactly what leaves your computer.</p>
+    <ul class="plain">
+      <li><b>Nothing is captured until you press Enter.</b> Opening the bar does not take a screenshot.</li>
+      <li><b>Each question sends one screenshot and your text to Groq,</b> using your own key. Short replies like “next” are sent as text only. The screenshot is never saved to disk.</li>
+      <li><b>Your key stays on your PC,</b> in your user folder. There is no Kairo server and no account.</li>
+      <li><b>Spoken answers are optional.</b> If you switch them on, the answer text is sent to an online speech service to be read aloud.</li>
+      <li>Screenshots can contain private things. Close what you do not want sent before you ask.</li>
+    </ul>
+  </section>
+
+  <section id="faq">
+    <h2>FAQ</h2>
+    <details><summary>Windows says “Windows protected your PC”. Is it safe?</summary>
+      <p>Windows shows this for any app from a small developer that is not code-signed, which costs money. Click <b>More info</b>, then <b>Run anyway</b>. The full source code is on GitHub, so you can read it first.</p></details>
+    <details><summary>Does it cost anything?</summary>
+      <p>Kairo is free. Groq's free plan has limits, so if you ask many questions quickly you may be asked to wait a few seconds.</p></details>
+    <details><summary>Does it work on a Mac?</summary>
+      <p>Not yet. It is Windows only right now.</p></details>
+    <details><summary>Something broke. Where do I look?</summary>
+      <p>Kairo writes a log file to <kbd>%APPDATA%\Kairo\kairo.log</kbd>. Include it if you report a problem.</p></details>
+  </section>
+
+  <footer>
+    Built by Akshat as a personal project. <a href="https://github.com/Akshat007Sharma/kairo">Source on GitHub</a>
+  </footer>
+</div>
+
+<script>
+  // Types out a sample question and answer in the illustrated bar (illustration only).
+  const typed = document.getElementById('typed'), answer = document.getElementById('answer');
+  const question = 'what does this slide say about attention?';
+  const reply = '<b>Attention</b> lets each word look at every other word and decide which ones matter for its meaning.';
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
+  async function demo() {
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) { typed.textContent = question; answer.innerHTML = reply; return; }
+    while (true) {
+      typed.textContent = ''; answer.innerHTML = '';
+      await sleep(900);
+      for (const ch of question) { typed.textContent += ch; await sleep(38); }
+      await sleep(500); typed.textContent = '';
+      let shown = '';
+      const parts = reply.split(/(<b>.*?<\/b>)/).filter(Boolean);
+      for (const part of parts) {
+        if (part.startsWith('<b>')) { shown += part; answer.innerHTML = shown; await sleep(40); continue; }
+        for (const ch of part) { shown += ch; answer.innerHTML = shown; await sleep(22); }
+      }
+      await sleep(4500);
+    }
+  }
+  demo();
+</script>
+</body>
+</html>
