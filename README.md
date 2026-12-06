@@ -95,3 +95,16 @@ Click the gear on the bar, or right-click the tray icon and choose **Settings**.
 - Real token counts for every answer are written to `%APPDATA%\Kairo\usage.log` (prompt, answer, total, and whether a screenshot was sent).
 - The "same screen" check compares a small grey copy of the screen (taskbar ignored) and counts clearly changed pixels, so a new bullet or one changed word counts as a change.
 - On Groq's free tier, check their data policy before sending anything private.
+
+## Build the Windows download
+
+```powershell
+.venv\Scripts\python -m pip install pyinstaller
+powershell -ExecutionPolicy Bypass -File build.ps1
+```
+
+This makes `dist\Kairo-windows.zip` (a `Kairo` folder with `Kairo.exe`, about 40 MB zipped). The offline Piper voice is left out to keep it small.
+
+## Licence
+
+MIT, see `LICENSE`.
