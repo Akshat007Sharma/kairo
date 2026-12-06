@@ -4,6 +4,7 @@ Changes apply straight away (no Save button). It talks to Kairo only through the
 callbacks it is given, so it stays independent of the bar's code.
 """
 import ctypes
+import time
 import tkinter as tk
 from pathlib import Path
 
@@ -89,6 +90,7 @@ class SettingsWindow:
         self.hooks = hooks
         self.cards = []
         self.win = tk.Toplevel(root)
+        self.win.withdraw()   # build it hidden, so it never flashes in the wrong spot
         self.win.title("Kairo settings")
         self.win.configure(bg=WIN)
         self.win.resizable(False, False)
@@ -125,10 +127,31 @@ class SettingsWindow:
                  font=SMALL).pack(anchor="w", padx=4, pady=(14, 0))
 
         self.round_cards()
-        x = (self.win.winfo_screenwidth() - 460) // 2
-        self.win.geometry(f"+{x}+{max(20, self.win.winfo_screenheight() // 6)}")
         self.win.update_idletasks()
+        w, h = self.win.winfo_reqwidth(), self.win.winfo_reqheight()
+        self.x = (self.win.winfo_screenwidth() - w) // 2
+        self.y = max(20, (self.win.winfo_screenheight() - h) // 2 - 40)
         self.style_frame()
+        self.show()
+
+    def show(self):
+        """Fade in and rise a few pixels into the centre of the screen (about 0.15 s)."""
+        self.win.attributes("-alpha", 0.0)
+        self.win.geometry(f"+{self.x}+{self.y + 12}")
+        self.win.deiconify()
+        self.win.focus_force()
+        start = time.perf_counter()
+
+        def step():
+            if not self.win.winfo_exists():
+                return
+            t = min(1.0, (time.perf_counter() - start) / 0.15)
+            ease = 1 - (1 - t) ** 3
+            self.win.attributes("-alpha", ease)
+            self.win.geometry(f"+{self.x}+{self.y + round(12 * (1 - ease))}")
+            if t < 1.0:
+                self.win.after(10, step)
+        step()
 
     def style_frame(self):
         """Dark title bar and rounded corners on Windows 11 (silently skipped where unsupported)."""
