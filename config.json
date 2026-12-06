@@ -6,6 +6,7 @@
   "skip_screenshot_for_replies": true,
   "max_image_width": 1600,
   "max_answer_tokens": 800,
+  "history_exchanges": 4,
   "opacity": 0.78,
   "backup_model": "google/gemma-4-31b-it:free",
   "stt_model": "whisper-large-v3-turbo",

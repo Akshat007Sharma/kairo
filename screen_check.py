@@ -34,18 +34,34 @@ def mentions_screen(question: str) -> bool:
     return bool(SCREEN_WORDS & words)
 
 
+FP_W, FP_H = 240, 135   # fingerprint size: small enough to compare instantly, big enough to see one changed word
+PIXEL_DIFF = 24         # a pixel counts as changed if its grey level moved by more than this (0-255)
+CHANGED_PIXELS = 12     # this many changed pixels = the screen really changed (about one word of slide text)
+
+
 def fingerprint(shot_b64: str) -> list:
-    """A tiny grey picture (64x36) of a screenshot, to compare two screenshots cheaply on this PC."""
+    """A small grey copy of a screenshot (taskbar cut off, so the clock doesn't count), compared on this PC only."""
     import base64
     import io
 
     from PIL import Image
-    img = Image.open(io.BytesIO(base64.b64decode(shot_b64))).convert("L").resize((64, 36))
-    return list(img.getdata())
+    img = Image.open(io.BytesIO(base64.b64decode(shot_b64))).convert("L")
+    img = img.crop((0, 0, img.width, round(img.height * 0.95)))   # drop the bottom 5%: taskbar clock and icons
+    return list(img.resize((FP_W, FP_H), Image.BILINEAR).getdata())
 
 
-def screen_changed(old: list, new: list, threshold: float = 3.0) -> bool:
-    """True if the two fingerprints differ by more than a clock tick or a blinking cursor would cause."""
+def screen_changed(old: list, new: list) -> bool:
+    """True if enough pixels changed clearly.
+
+    Counting changed pixels (instead of averaging the whole screen) catches small but real changes,
+    like the next bullet appearing on a slide, which an average would hide.
+    """
     if not old or not new or len(old) != len(new):
         return True
-    return sum(abs(a - b) for a, b in zip(old, new)) / len(old) > threshold
+    changed = 0
+    for a, b in zip(old, new):
+        if abs(a - b) > PIXEL_DIFF:
+            changed += 1
+            if changed >= CHANGED_PIXELS:
+                return True
+    return False

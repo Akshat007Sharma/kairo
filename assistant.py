@@ -1,5 +1,9 @@
 """Talks to Groq. Holds one chat session: the screenshot plus all questions and answers."""
+import json
+import os
 import re
+import time
+from pathlib import Path
 
 import groq
 import httpx
@@ -7,6 +11,7 @@ from groq import Groq
 
 from keystore import load_backup_key, load_key
 
+USAGE_LOG = Path(os.environ.get("APPDATA", ".")) / "Kairo" / "usage.log"   # token counts, one line per answer
 NEED_SCREEN = "[[NEED_SCREEN]]"  # the model's way of saying "I have to look at the screen again"
 
 
@@ -23,6 +28,15 @@ class ChatSession:
         for m in self.messages:
             if m["role"] == "user" and isinstance(m["content"], list):
                 m["content"] = m["content"][0]["text"]
+
+    def to_send(self) -> list:
+        """The messages actually sent: the instructions plus only the last few exchanges.
+
+        Every request re-sends the whole chat, so a long study session gets more expensive with each
+        question. Older exchanges are dropped (they stay visible on screen, the model just stops seeing them).
+        """
+        keep = 2 * int(self.config.get("history_exchanges", 4)) + 1   # the earlier pairs plus the new question
+        return [self.messages[0]] + self.messages[1:][-keep:]
 
     def ask(self, question: str, screenshot_b64: str = "", on_text=None, text_only: bool = False,
             retry_shot: str = "") -> str:
@@ -53,11 +67,14 @@ class ChatSession:
         try:
             stream = client.chat.completions.create(
                 model=self.config["model"],
-                messages=self.messages,
+                messages=self.to_send(),
                 max_completion_tokens=self.config["max_answer_tokens"],
                 stream=True,  # get the answer piece by piece instead of all at once
+                stream_options={"include_usage": True},   # the last piece then says how many tokens were used
             )
             for chunk in stream:
+                if getattr(chunk, "usage", None):
+                    log_usage(chunk.usage, bool(screenshot_b64))
                 if chunk.choices and chunk.choices[0].delta.content:
                     raw += chunk.choices[0].delta.content
                     shown = visible(raw)
@@ -70,7 +87,7 @@ class ChatSession:
                 self.messages.pop()
                 raise
             try:
-                raw = ask_backup(backup_key, self.config, self.messages)
+                raw = ask_backup(backup_key, self.config, self.to_send())
                 self.used_backup = True
             except Exception:
                 self.messages.pop()
@@ -85,6 +102,18 @@ class ChatSession:
             return self.ask(question, retry_shot, on_text=on_text)
         self.messages.append({"role": "assistant", "content": answer})
         return answer
+
+
+def log_usage(usage, with_image: bool):
+    """Write the real token counts Groq reports to usage.log, so the cost of a question can be checked."""
+    try:
+        USAGE_LOG.parent.mkdir(parents=True, exist_ok=True)
+        with USAGE_LOG.open("a", encoding="utf-8") as f:
+            f.write(json.dumps({"time": time.strftime("%Y-%m-%d %H:%M:%S"), "image": with_image,
+                                "prompt": usage.prompt_tokens, "answer": usage.completion_tokens,
+                                "total": usage.total_tokens}) + "\n")
+    except Exception:
+        pass   # a log problem must never break an answer
 
 
 def visible(raw: str) -> str:
