@@ -1,0 +1,218 @@
+"""Voice: record the microphone, turn speech into text (Groq Whisper), read answers aloud (Windows voice).
+
+Nothing is recorded until you click the mic button, and recordings stay in memory (never saved to disk).
+"""
+import asyncio
+import ctypes
+import io
+import os
+import queue
+import re
+import subprocess
+import tempfile
+import threading
+import wave
+from pathlib import Path
+
+import sounddevice as sd
+from groq import Groq
+
+from keystore import load_key
+
+RATE = 16000  # samples per second: plenty for speech, small to upload
+
+
+class Recorder:
+    def __init__(self):
+        self.stream = None
+        self.chunks = []
+
+    def start(self):
+        self.chunks = []
+        self.stream = sd.RawInputStream(samplerate=RATE, channels=1, dtype="int16",
+                                        callback=lambda data, frames, t, status: self.chunks.append(bytes(data)))
+        self.stream.start()
+
+    def cancel(self):
+        if self.stream:
+            self.stream.stop()
+            self.stream.close()
+            self.stream = None
+        self.chunks = []
+
+    def stop(self) -> bytes:
+        """Stop recording and return a WAV file as bytes ('' if it was too short to contain speech)."""
+        audio = b"".join(self.chunks)
+        self.cancel()
+        if len(audio) < RATE * 2 * 0.4:  # under 0.4 seconds
+            return b""
+        buf = io.BytesIO()
+        with wave.open(buf, "wb") as wav:
+            wav.setnchannels(1)
+            wav.setsampwidth(2)
+            wav.setframerate(RATE)
+            wav.writeframes(audio)
+        return buf.getvalue()
+
+
+def transcribe(wav_bytes: bytes, model: str) -> str:
+    """Speech to text. Runs in a worker thread. The language is detected automatically."""
+    client = Groq(api_key=load_key())
+    text = client.audio.transcriptions.create(
+        file=("speech.wav", wav_bytes), model=model, response_format="text")
+    return str(text).strip()
+
+
+def speech_text(markdown: str) -> str:
+    """Make an answer fit for reading aloud: drop diagrams and formatting symbols."""
+    text = re.sub(r"```.*?(```|\Z)", " ", markdown, flags=re.DOTALL)   # diagrams can't be read aloud
+    text = re.sub(r"[*`#]", "", text)
+    text = text.replace("•", " ")
+    return re.sub(r"\s+", " ", text).strip()
+
+
+class WindowsSpeaker:
+    """Reads text aloud with the voice that comes with Windows. No install, no limits, works offline."""
+    SCRIPT = ("[Console]::InputEncoding = [Text.Encoding]::UTF8; Add-Type -AssemblyName System.Speech; "
+              "$s = New-Object System.Speech.Synthesis.SpeechSynthesizer; $s.Rate = {rate}; "
+              "$s.Speak([Console]::In.ReadToEnd())")
+
+    def __init__(self, rate=1):
+        self.rate = rate
+        self.proc = None
+
+    def speak(self, text: str):
+        self.stop()
+        if not text:
+            return
+        self.proc = subprocess.Popen(
+            ["powershell", "-NoProfile", "-NonInteractive", "-Command", self.SCRIPT.format(rate=self.rate)],
+            stdin=subprocess.PIPE, creationflags=0x08000000)  # no console window
+        self.proc.stdin.write(text.encode("utf-8"))
+        self.proc.stdin.close()
+
+    def stop(self):
+        if self.proc and self.proc.poll() is None:
+            self.proc.terminate()
+        self.proc = None
+
+
+def split_sentences(text: str, max_len=300) -> list:
+    """Cut text into sentence-sized pieces so the first one can start playing quickly."""
+    parts = re.split(r"(?<=[.!?])\s+|\n+", text)
+    out = []
+    for p in parts:
+        p = p.strip()
+        while len(p) > max_len:  # very long run-on: cut at a space
+            cut = p.rfind(" ", 0, max_len)
+            cut = cut if cut > 0 else max_len
+            out.append(p[:cut].strip())
+            p = p[cut:].strip()
+        if p:
+            out.append(p)
+    return out
+
+
+def _mci(command: str) -> str:
+    buf = ctypes.create_unicode_buffer(256)
+    ctypes.windll.winmm.mciSendStringW(command, buf, 255, 0)
+    return buf.value
+
+
+class Speaker:
+    """Reads text aloud with a natural-sounding Microsoft neural voice (edge-tts, needs internet).
+
+    The text is turned into speech one sentence at a time, so the first sentence starts quickly.
+    If the online voice is not reachable, it falls back to the Windows voice automatically.
+    """
+
+    def __init__(self, voice="en-US-AvaNeural", rate="+0%", local_voice=""):
+        self.voice = voice
+        self.rate = rate
+        self.local_path = Path(__file__).parent / "voices" / f"{local_voice}.onnx" if local_voice else None
+        self.local = None  # the offline Piper voice, loaded on first use
+        self.fallback = WindowsSpeaker()
+        self.generation = 0  # bumped on every speak/stop so older playback knows to quit
+        self.lock = threading.Lock()
+        self.play_lock = threading.Lock()  # only one sentence plays at a time
+
+    def speak(self, text: str):
+        self.stop()
+        if not text:
+            return
+        with self.lock:
+            gen = self.generation
+        threading.Thread(target=self._run, args=(text, gen), daemon=True).start()
+
+    def stop(self):
+        with self.lock:
+            self.generation += 1
+        self.fallback.stop()  # the playing loop notices the new generation and closes its own sound
+
+    def _alive(self, gen):
+        return gen == self.generation
+
+    def _run(self, text, gen):
+        sentences = split_sentences(text)
+        files = queue.Queue()
+        threading.Thread(target=self._synthesize, args=(sentences, gen, files), daemon=True).start()
+        first = True
+        while True:
+            item = files.get()
+            if item is None:
+                return
+            if item == "FAIL":
+                if first and self._alive(gen):  # online voice unavailable: use the Windows one
+                    self.fallback.speak(text)
+                return
+            first = False
+            if self._alive(gen):
+                self._play(item, gen)
+            try:
+                os.remove(item)
+            except OSError:
+                pass
+
+    def _local_voice(self):
+        if self.local is None:
+            from piper import PiperVoice
+            self.local = PiperVoice.load(str(self.local_path))
+        return self.local
+
+    def _synthesize(self, sentences, gen, files):
+        use_local = bool(self.local_path and self.local_path.exists())
+        if not use_local:
+            import edge_tts
+        try:
+            for sentence in sentences:
+                if not self._alive(gen):
+                    break
+                fd, path = tempfile.mkstemp(suffix=".wav" if use_local else ".mp3", prefix="kairo_")
+                os.close(fd)
+                try:
+                    if use_local:
+                        with wave.open(path, "wb") as w:
+                            self._local_voice().synthesize_wav(sentence, w)
+                    else:
+                        asyncio.run(edge_tts.Communicate(sentence, self.voice, rate=self.rate).save(path))
+                except Exception:
+                    os.remove(path)
+                    raise
+                files.put(path)
+        except Exception:
+            files.put("FAIL")
+            return
+        files.put(None)
+
+    def _play(self, path, gen):
+        import time
+        with self.play_lock:
+            if not self._alive(gen):
+                return
+            _mci("close kairo_voice")
+            kind = "waveaudio" if path.endswith(".wav") else "mpegvideo"
+            _mci(f'open "{path}" type {kind} alias kairo_voice')
+            _mci("play kairo_voice")
+            while self._alive(gen) and _mci("status kairo_voice mode") == "playing":
+                time.sleep(0.05)
+            _mci("close kairo_voice")

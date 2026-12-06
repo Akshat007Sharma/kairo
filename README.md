@@ -1,0 +1,82 @@
+# Kairo
+
+Press a hotkey, ask a typed question about what's on your screen, get the answer in a small bar at the bottom. Windows only.
+
+## How it works
+
+1. `Ctrl+Alt+K` opens the bar. Nothing is captured yet.
+2. You type a question and press Enter. At that moment Kairo hides the bar for a split second, takes a fresh screenshot of your main monitor (in memory only, never saved), and sends it with your question to Groq.
+3. Every follow-up gets its own fresh screenshot, so it always sees what is on screen *now*. Earlier screenshots are dropped from the chat (only the text is kept).
+4. `Esc` closes the bar, throws the chat away, and gives focus back to the app you were in.
+5. Pressing the hotkey while the bar is open starts a fresh chat with a new screenshot.
+   To keep the open chat instead, set `"hotkey_while_open": "keep_chat"` in `config.json`.
+
+## Voice (optional, off until you use it)
+
+- **🎙 Mic button:** click once and speak, click again when done. Your speech is turned into text with Groq Whisper (`whisper-large-v3-turbo`) and sent as your question. Nothing is recorded until you click, and the audio is never saved. Esc cancels a recording.
+- **🔊 / 🔇 Speaker button:** when on, each answer is read aloud. By default this uses an offline neural voice (Piper, `en_GB-alba-medium`, about 63 MB in the `voices` folder, nothing leaves your PC). Set `tts_local_voice` to `en_US-lessac-medium` for a US voice, or to `""` to use the online voice described next. Download more with `.venv\Scripts\python -m piper.download_voices --download-dir voices <name>`. The online option is a natural Microsoft neural voice (free, via the `edge-tts` package, needs internet). The answer text is sent to Microsoft's online speech service to do this. It is an unofficial endpoint and could stop working; if it fails, Kairo falls back to the robotic offline Windows voice automatically. Change the voice with `tts_voice` in `config.json` (e.g. `en-US-AriaNeural`, `en-US-AvaNeural`, `en-IN-PrabhatNeural` for male) and the speed with `tts_rate` (e.g. `"+10%"`). Diagrams are skipped. Your choice is remembered. Asking a new question or closing the bar stops the voice.
+- If the mic gives an error, check Windows Settings > Privacy & security > Microphone and allow desktop apps.
+- Settings in `config.json`: `stt_model`, and `voice_auto_send` (`false` = the transcript waits for you to press Enter).
+
+## Setup (once)
+
+1. Get a free API key at https://console.groq.com/keys
+2. Start Kairo. With no key yet, a setup window asks "Do you have a Groq key?".
+   - **Yes:** paste the key (hidden as dots) and press Save. Kairo checks it with Groq first (one tiny request, no screenshot) and only saves it if it works.
+   - **No, show me how:** a 5-slide guide with arrows (and a button that opens console.groq.com). The window is a normal one, so you can minimize it while you get the key in your browser. "Close guide" takes you back to the key box.
+   - The slide pictures are drawn mockups. To use real screenshots, put `slide1.png` to `slide5.png` (about 520 x 150 pixels) in a `guide` folder next to `kairo.py`.
+   The key is saved in `%APPDATA%\Kairo\groq_key.txt`, outside the project folder, so it never reaches git or OneDrive.
+   To change it later: right-click the tray icon, then **Change API key**. To forget it completely, choose **Remove saved API key** (asks first, then shows the setup window again). A `GROQ_API_KEY` environment variable wins over the file.
+3. Dependencies are already installed in `.venv`. On a fresh copy:
+   ```powershell
+   python -m venv .venv
+   .venv\Scripts\python -m pip install -r requirements.txt
+   ```
+
+## Backup key (optional)
+
+If Groq says "wait" (rate limit), Kairo can ask a free OpenRouter model instead, so you do not have to wait. Add the key at the end of first-time setup, or any time from the tray menu: **Backup key (OpenRouter)**. The setup window has a short guide for getting one. The status chip says "Backup model" when an answer came from it.
+- The model is `backup_model` in `config.json` (default `google/gemma-4-31b-it:free`). Model names change, so check openrouter.ai/models if it stops working.
+- Free OpenRouter models are weaker and reportedly capped at about 50 requests a day. Questions sent to them go to OpenRouter and the model's provider.
+- If the backup fails with a "data policy" message, check your OpenRouter privacy settings: some free models are only available if you allow them.
+- Using one key per person is fine. Do not make several accounts to get around limits: Groq's policy forbids it.
+
+## Run
+
+Double-click the **Kairo** shortcut on your Desktop. No window opens: Kairo sits in the tray (bottom-right of the taskbar, maybe under the ^ arrow) and waits for the hotkey.
+Right-click the tray icon, then **Quit Kairo** to stop it. If it ever fails to start, the reason is in `%APPDATA%\Kairo\kairo.log`.
+
+From a terminal instead (shows errors live):
+
+```powershell
+.venv\Scripts\python kairo.py
+```
+
+## Settings (`config.json`)
+
+| Key | What it does |
+| --- | --- |
+| `model` | Groq model ID. Change it here when Groq renames or retires models. |
+| `hotkey` | e.g. `ctrl+alt+k`, `ctrl+shift+space`, `alt+f9`. Modifiers: ctrl, alt, shift, win. |
+| `capture_when` | `ask` (default): new screenshot with every question. `hotkey`: one screenshot when the hotkey is pressed, reused for follow-ups. |
+| `hotkey_while_open` | `new_chat` (default) or `keep_chat`. |
+| `opacity` | How solid the bar is: 1.0 is fully solid, lower is more see-through (default 0.78). |
+| `max_image_width` | Screenshots wider than this are shrunk before sending. |
+| `max_answer_tokens` | Upper limit on answer length. |
+| `system_prompt` | The instructions the model gets before your question. |
+
+## Files
+
+- `kairo.py`: the bar (Tkinter) and the glue between everything
+- `hotkey.py`: global hotkey via Windows' `RegisterHotKey`
+- `capture.py`: screenshot to base64 JPEG (mss + Pillow)
+- `assistant.py`: chat history and the Groq call
+- `voice.py`: microphone recording, speech to text, reading answers aloud
+- `setup_window.py`: first-run key window and the how-to-get-a-key slideshow
+- `markdown_view.py`: shows bold, bullets and text diagrams in the answer
+
+## Known limits
+
+- Groq counts each image as about 2,048 input tokens, and every question sends one image. The rate-limit table on Groq's docs shows 8K tokens/minute for this model, so expect roughly 3 questions a minute before hitting a rate limit. When that happens the Groq library first retries twice by itself; if it still fails, Kairo tells you which limit you hit and how long to wait. Check your real limits at https://console.groq.com/settings/limits
+- Only the main monitor is captured.
+- On Groq's free tier, check their data policy before sending anything private.

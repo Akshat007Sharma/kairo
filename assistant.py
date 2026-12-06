@@ -1,0 +1,100 @@
+"""Talks to Groq. Holds one chat session: the screenshot plus all questions and answers."""
+import re
+
+import groq
+import httpx
+from groq import Groq
+
+from keystore import load_backup_key, load_key
+
+
+class ChatSession:
+    def __init__(self, config: dict, screenshot_b64: str = ""):
+        self.config = config
+        self.screenshot_b64 = screenshot_b64
+        self.messages = [{"role": "system", "content": config["system_prompt"]}]
+        self.used_backup = False  # True if the last answer came from the backup model
+
+    def ask(self, question: str, screenshot_b64: str = "", on_text=None) -> str:
+        """Send a question and return the full answer. Runs in a worker thread.
+
+        screenshot_b64: a fresh screenshot to send with this question (optional).
+        on_text: called with the answer-so-far each time new text streams in.
+        """
+        if screenshot_b64:
+            # Older screenshots are stale and cost ~2K tokens each, so keep only the newest.
+            for m in self.messages:
+                if m["role"] == "user" and isinstance(m["content"], list):
+                    m["content"] = m["content"][0]["text"]
+            content = [
+                {"type": "text", "text": question},
+                {"type": "image_url",
+                 "image_url": {"url": f"data:image/jpeg;base64,{screenshot_b64}"}},
+            ]
+        else:
+            content = question
+        self.messages.append({"role": "user", "content": content})
+
+        client = Groq(api_key=load_key())
+        raw = ""
+        self.used_backup = False
+        try:
+            stream = client.chat.completions.create(
+                model=self.config["model"],
+                messages=self.messages,
+                max_completion_tokens=self.config["max_answer_tokens"],
+                stream=True,  # get the answer piece by piece instead of all at once
+            )
+            for chunk in stream:
+                if chunk.choices and chunk.choices[0].delta.content:
+                    raw += chunk.choices[0].delta.content
+                    if on_text:
+                        on_text(visible(raw))
+        except groq.RateLimitError:
+            # Groq says "wait" (even after its own retries). Use the backup model if a key was added.
+            backup_key = load_backup_key()
+            if not backup_key:
+                self.messages.pop()
+                raise
+            try:
+                raw = ask_backup(backup_key, self.config, self.messages)
+                self.used_backup = True
+            except Exception:
+                self.messages.pop()
+                raise
+        except Exception:
+            self.messages.pop()  # forget the failed question so a retry works cleanly
+            raise
+
+        answer = visible(raw)
+        self.messages.append({"role": "assistant", "content": answer})
+        return answer
+
+
+def visible(raw: str) -> str:
+    """Hide the model's <think>...</think> reasoning, including one that is still being written."""
+    if raw.strip() and "<think>".startswith(raw.strip()):
+        return ""  # the very start of a thinking tag, not real text yet
+    text = re.sub(r"<think>.*?</think>", "", raw, flags=re.DOTALL)
+    text = re.sub(r"<think>.*\Z", "", text, flags=re.DOTALL)  # unfinished thinking block
+    return text.strip()
+
+
+def ask_backup(key: str, config: dict, messages: list) -> str:
+    """Ask OpenRouter (an OpenAI-style API) instead of Groq. One request, the answer arrives all at once."""
+    response = httpx.post(
+        "https://openrouter.ai/api/v1/chat/completions",
+        headers={"Authorization": f"Bearer {key}"},
+        json={"model": config.get("backup_model", "google/gemma-4-31b-it:free"),
+              "messages": messages, "max_tokens": config["max_answer_tokens"]},
+        timeout=90)
+    if response.status_code != 200:
+        try:
+            detail = response.json()["error"]["message"]
+        except Exception:  # noqa: BLE001
+            detail = response.text[:120]
+        raise RuntimeError(f"Backup model failed ({response.status_code}): {detail}")
+    content = response.json()["choices"][0]["message"].get("content") or ""
+    if not content.strip():
+        raise RuntimeError("Backup model sent an empty answer.")
+    return content
