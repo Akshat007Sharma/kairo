@@ -162,24 +162,24 @@ class Overlay:
         self.answer.bind("<Shift-MouseWheel>",
                          lambda e: self.answer.xview_scroll(-1 if e.delta > 0 else 1, "units"))
 
-        # Input row at the bottom: question box + "Submit" label.
+        # Input row at the bottom: mic + speaker on the left, question box in the middle, send on the right.
         row = tk.Frame(self.root, bg=BG)
         row.pack(side="bottom", fill="x", padx=12, pady=(2, 10))
-        send = IconButton(row, "send", lambda: self.on_submit(), BG, size=30, disc="#5b8def")
-        send.pack(side="right", padx=(8, 2))
         # Resize by dragging the little corner handle.
         grip = tk.Label(row, text="◢", bg=BG, fg=DIM, font=("Segoe UI", 9), cursor="size_nw_se")
         grip.pack(side="right", anchor="s")
         self.make_resize_zone(grip, "se")
+        send = IconButton(row, "send", lambda: self.on_submit(), BG, size=30, disc="#5b8def")
+        send.pack(side="right", padx=(8, 0))
         self.mic_btn = IconButton(row, "mic", lambda: self.toggle_mic(), BG, size=30)
-        self.mic_btn.pack(side="right")
+        self.mic_btn.pack(side="left", padx=(0, 2))
         self.spk_btn = IconButton(row, "speaker_off", lambda: self.toggle_speaker(), BG, size=30)
-        self.spk_btn.pack(side="right")
+        self.spk_btn.pack(side="left")
         self.update_voice_buttons()
         # The question box: a rounded pill of fixed width. Its grey shape is drawn on the backing
         # window (so its edges blend smoothly); this transparent frame only holds the text field.
         self.pill = tk.Frame(row, width=PILL_W, height=PILL_H, bg=BG)
-        self.pill.pack(side="left", expand=True, padx=(110, 0))   # centred on the bar (110 = width of the icons on the right)
+        self.pill.pack(side="left", expand=True)   # centred between the voice icons (left) and send (right)
         self.pill.pack_propagate(False)
         self.entry = tk.Entry(self.pill, bg=BG, fg=FG, insertbackground=FG, font=FONT,
                               bd=0, relief="flat", highlightthickness=0,
