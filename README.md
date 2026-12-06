@@ -52,6 +52,14 @@ From a terminal instead (shows errors live):
 .venv\Scripts\python kairo.py
 ```
 
+## Settings window
+
+Click the ⚙ on the bar, or right-click the tray icon and choose **Settings**. Changes apply straight away and are remembered (in `%APPDATA%\Kairo\window.json`, which wins over `config.json` for these):
+- **Bar opacity** slider (30% to 100%).
+- **Read answers aloud** on/off.
+- **Skip the screenshot on short follow-ups** on/off.
+- Buttons for **Change Groq key**, **Backup key** and **Remove key**.
+
 ## Settings (`config.json`)
 
 | Key | What it does |
@@ -72,6 +80,7 @@ From a terminal instead (shows errors live):
 - `capture.py`: screenshot to base64 JPEG (mss + Pillow)
 - `assistant.py`: chat history and the Groq call
 - `voice.py`: microphone recording, speech to text, reading answers aloud
+- `settings_window.py`: the settings window (opacity slider, toggles, key buttons)
 - `setup_window.py`: first-run key window and the how-to-get-a-key slideshow
 - `markdown_view.py`: shows bold, bullets and text diagrams in the answer
 

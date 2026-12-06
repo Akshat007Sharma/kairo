@@ -28,6 +28,7 @@ from voice import Recorder, Speaker, speech_text, transcribe
 from keystore import KEY_FILE, delete_key, key_source, load_key
 from tkinter import messagebox
 from screen_check import fingerprint, mentions_screen, needs_screenshot, screen_changed
+from settings_window import MIN_OPACITY, SettingsWindow
 from setup_window import SetupWindow
 
 CONFIG = json.loads((Path(__file__).parent / "config.json").read_text(encoding="utf-8"))
@@ -82,6 +83,10 @@ class Overlay:
             self.width, self.user_height = saved["width"], saved["height"]
             self.left, self.bottom = saved["left"], saved["bottom"]
             self.speak_on = saved.get("speak", False)
+            if "opacity" in saved:  # settings you changed in the settings window win over config.json
+                CONFIG["opacity"] = min(1.0, max(MIN_OPACITY, float(saved["opacity"])))
+            if "skip" in saved:
+                CONFIG["skip_screenshot_for_replies"] = bool(saved["skip"])
         except Exception:
             pass
         self.target, self.shown, self.typing, self.last_lines = "", 0, False, 0
@@ -90,6 +95,7 @@ class Overlay:
         self.minimized = False  # hidden but the chat is kept
         self.final = False      # True once the whole answer has arrived
         self.setup = None            # the first-run key window, while it is open
+        self.settings = None         # the settings window, while it is open
         self.previous_window = None  # the app you were in, so Esc can give focus back
 
         self.root = tk.Tk()
@@ -105,7 +111,7 @@ class Overlay:
         self.dot.pack(side="left")
         title = tk.Label(header, text=" Kairo", bg=BG, fg=FG, font=("Segoe UI Variable Text Semibold", 10))
         title.pack(side="left")
-        for text, command in (("✕", self.close), ("–", self.minimize)):  # packed right-to-left: close, then minimize
+        for text, command in (("✕", self.close), ("–", self.minimize), ("⚙", self.open_settings)):  # packed right-to-left
             btn = tk.Label(header, text=text, bg=BG, fg=DIM, font=("Segoe UI Variable Text Semibold", 11),
                            padx=7, cursor="hand2")
             btn.pack(side="right")
@@ -201,6 +207,36 @@ class Overlay:
             self.setup.bring_forward()
             return
         self.setup = SetupWindow(self.root, self.open_new_chat, start)
+
+    def open_settings(self):
+        """Show the settings window (changes apply immediately and are remembered)."""
+        if self.settings is not None and self.settings.alive():
+            self.settings.bring_forward()
+            return
+        state = {"opacity": CONFIG["opacity"], "speak": self.speak_on, "hotkey": CONFIG["hotkey"],
+                 "skip": CONFIG.get("skip_screenshot_for_replies", True)}
+        hooks = {"opacity": self.apply_opacity, "speak": self.set_speak, "skip": self.set_skip,
+                 "change_key": lambda: self.open_setup("key"),
+                 "backup_key": lambda: self.open_setup("backup"),
+                 "remove_key": self.remove_key}
+        self.settings = SettingsWindow(self.root, state, hooks)
+
+    def apply_opacity(self, value):
+        CONFIG["opacity"] = value
+        if self.root.state() != "withdrawn":
+            self.root.attributes("-alpha", value)  # the bar changes while you drag the slider
+        self.save_layout()
+
+    def set_speak(self, on):
+        self.speak_on = on
+        if not on:
+            self.speaker.stop()
+        self.update_voice_buttons()
+        self.save_layout()
+
+    def set_skip(self, on):
+        CONFIG["skip_screenshot_for_replies"] = on
+        self.save_layout()
 
     def remove_key(self):
         """Forget the saved Groq key (after asking), then show the setup window so a new one can be entered."""
@@ -469,7 +505,9 @@ class Overlay:
             LAYOUT_FILE.parent.mkdir(parents=True, exist_ok=True)
             LAYOUT_FILE.write_text(json.dumps({
                 "width": self.width, "height": self.user_height,
-                "left": self.left, "bottom": self.bottom, "speak": self.speak_on}), encoding="utf-8")
+                "left": self.left, "bottom": self.bottom, "speak": self.speak_on,
+                "opacity": CONFIG["opacity"],
+                "skip": CONFIG.get("skip_screenshot_for_replies", True)}), encoding="utf-8")
         except OSError:
             pass
 
@@ -561,6 +599,8 @@ class Overlay:
                 self.on_hotkey()
             elif kind == "setup":
                 self.open_setup("key")
+            elif kind == "settings":
+                self.open_settings()
             elif kind == "backup_setup":
                 self.open_setup("backup")
             elif kind == "remove_key":
@@ -674,6 +714,7 @@ def start_tray(overlay):
     img = Image.open(Path(__file__).parent / "kairo_icon.png")  # the Kairo logo
     menu = pystray.Menu(
         pystray.MenuItem("Ask about my screen", lambda: overlay.events.put(("hotkey",)), default=True),
+        pystray.MenuItem("Settings", lambda: overlay.events.put(("settings",))),
         pystray.MenuItem("Change API key", lambda: overlay.events.put(("setup",))),
         pystray.MenuItem("Backup key (OpenRouter)", lambda: overlay.events.put(("backup_setup",))),
         pystray.MenuItem("Remove saved API key", lambda: overlay.events.put(("remove_key",))),
