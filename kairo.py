@@ -29,6 +29,7 @@ from keystore import KEY_FILE, delete_key, key_source, load_key
 from tkinter import messagebox
 from screen_check import fingerprint, mentions_screen, needs_screenshot, screen_changed
 from settings_window import MIN_OPACITY, SettingsWindow
+from icons import IconButton
 from setup_window import SetupWindow
 
 CONFIG = json.loads((Path(__file__).parent / "config.json").read_text(encoding="utf-8"))
@@ -111,13 +112,8 @@ class Overlay:
         self.dot.pack(side="left")
         title = tk.Label(header, text=" Kairo", bg=BG, fg=FG, font=("Segoe UI Variable Text Semibold", 10))
         title.pack(side="left")
-        for text, command in (("✕", self.close), ("–", self.minimize), ("⚙", self.open_settings)):  # packed right-to-left
-            btn = tk.Label(header, text=text, bg=BG, fg=DIM, font=("Segoe UI Variable Text Semibold", 11),
-                           padx=7, cursor="hand2")
-            btn.pack(side="right")
-            btn.bind("<Button-1>", lambda e, c=command: c())
-            btn.bind("<Enter>", lambda e, b=btn: b.config(fg=FG))
-            btn.bind("<Leave>", lambda e, b=btn: b.config(fg=DIM))
+        for kind, command in (("close", self.close), ("minimize", self.minimize), ("gear", self.open_settings)):  # packed right-to-left
+            IconButton(header, kind, command, BG, size=26).pack(side="right", padx=1)
         self.status = tk.Label(header, bg=ACCENT, fg=FG, font=SMALL, padx=10, pady=2)
         self.status.pack(side="right")
         # Drag the bar by its header.
@@ -139,21 +135,16 @@ class Overlay:
         # Input row at the bottom: question box + "Submit" label.
         row = tk.Frame(self.root, bg=BG)
         row.pack(side="bottom", fill="x", padx=12, pady=(4, 12))
-        submit = tk.Label(row, text="Submit  ⏎", bg=BG, fg=DIM, font=SMALL,
-                          cursor="hand2")
-        submit.pack(side="right", padx=(10, 4))
-        submit.bind("<Button-1>", self.on_submit)
+        send = IconButton(row, "send", lambda: self.on_submit(), BG, size=30, disc="#5b8def")
+        send.pack(side="right", padx=(8, 2))
         # Resize by dragging the little corner handle.
         grip = tk.Label(row, text="◢", bg=BG, fg=DIM, font=("Segoe UI", 9), cursor="size_nw_se")
         grip.pack(side="right", anchor="s")
         self.make_resize_zone(grip, "se")
-        icon_font = ("Segoe UI Emoji", 12)
-        self.mic_btn = tk.Label(row, text="🎙", bg=BG, fg=DIM, font=icon_font, cursor="hand2", padx=4)
+        self.mic_btn = IconButton(row, "mic", lambda: self.toggle_mic(), BG, size=30)
         self.mic_btn.pack(side="right")
-        self.mic_btn.bind("<Button-1>", lambda e: self.toggle_mic())
-        self.spk_btn = tk.Label(row, bg=BG, fg=DIM, font=icon_font, cursor="hand2", padx=4)
+        self.spk_btn = IconButton(row, "speaker_off", lambda: self.toggle_speaker(), BG, size=30)
         self.spk_btn.pack(side="right")
-        self.spk_btn.bind("<Button-1>", lambda e: self.toggle_speaker())
         self.update_voice_buttons()
         self.entry = tk.Entry(row, bg=BG, fg=FG, insertbackground=FG, font=FONT,
                               bd=0, relief="flat", highlightthickness=0,
@@ -373,8 +364,8 @@ class Overlay:
     # ---------- voice ----------
 
     def update_voice_buttons(self):
-        self.spk_btn.config(text="🔊" if self.speak_on else "🔇", fg=FG if self.speak_on else DIM)
-        self.mic_btn.config(fg="#ff5f5f" if self.recording else DIM)
+        self.spk_btn.configure_icon("speaker" if self.speak_on else "speaker_off", FG if self.speak_on else DIM)
+        self.mic_btn.configure_icon(color="#ff5f5f" if self.recording else DIM)
 
     def stop_voice(self):
         """Cancel any recording and stop speaking."""

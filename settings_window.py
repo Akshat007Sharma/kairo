@@ -3,11 +3,15 @@
 Changes apply straight away (no Save button). It talks to Kairo only through the
 callbacks it is given, so it stays independent of the bar's code.
 """
+import ctypes
 import tkinter as tk
 from pathlib import Path
 
+from PIL import Image, ImageDraw, ImageTk
+
 from setup_window import ACCENT, BG, BLUE, BODY, BOLD, DIM, FG, SMALL, TITLE, button
 
+WIN = "#1f1f23"   # window background; the panels on it use BG
 TRACK = "#3c3c42"
 MIN_OPACITY = 0.30   # never let the bar become invisible
 
@@ -82,9 +86,10 @@ class SettingsWindow:
 
     def __init__(self, root, state, hooks):
         self.hooks = hooks
+        self.cards = []
         self.win = tk.Toplevel(root)
         self.win.title("Kairo settings")
-        self.win.configure(bg=BG)
+        self.win.configure(bg=WIN)
         self.win.resizable(False, False)
         try:
             self.win.iconbitmap(str(Path(__file__).parent / "kairo_logo_blue.ico"))
@@ -92,42 +97,74 @@ class SettingsWindow:
             pass
         self.win.attributes("-topmost", True)   # stay in front of the always-on-top bar
 
-        pad = tk.Frame(self.win, bg=BG)
-        pad.pack(padx=28, pady=22)
-        tk.Label(pad, text="Settings", bg=BG, fg=FG, font=TITLE).pack(anchor="w")
+        pad = tk.Frame(self.win, bg=WIN)
+        pad.pack(padx=22, pady=(18, 20))
+        tk.Label(pad, text="Settings", bg=WIN, fg=FG, font=TITLE).pack(anchor="w", padx=4, pady=(0, 10))
 
-        self.section(pad, "Appearance")
-        row = tk.Frame(pad, bg=BG)
-        row.pack(fill="x", pady=(2, 0))
+        card = self.section(pad, "Appearance")
+        row = tk.Frame(card, bg=BG)
+        row.pack(fill="x")
         tk.Label(row, text="Bar opacity", bg=BG, fg=FG, font=BODY).pack(side="left")
         self.percent = tk.Label(row, text="", bg=BG, fg=DIM, font=BODY, width=5, anchor="e")
         self.percent.pack(side="right")
-        Slider(pad, MIN_OPACITY, 1.0, state["opacity"], self.opacity_changed).pack(anchor="w", pady=(4, 0))
+        Slider(card, MIN_OPACITY, 1.0, state["opacity"], self.opacity_changed).pack(anchor="w", pady=(4, 0))
         self.percent.config(text=f"{round(state['opacity'] * 100)}%")
-        tk.Label(pad, text="Lower = more see-through. Applies to the bar right away.", bg=BG, fg=DIM,
-                 font=SMALL).pack(anchor="w")
 
-        self.section(pad, "Answers")
-        self.switch(pad, "Read answers aloud", state["speak"], hooks["speak"])
-        self.switch(pad, "Skip the screenshot on short follow-ups", state["skip"], hooks["skip"],
+        card = self.section(pad, "Answers")
+        self.switch(card, "Read answers aloud", state["speak"], hooks["speak"])
+        self.switch(card, "Skip the screenshot on short follow-ups", state["skip"], hooks["skip"],
                     note="Saves your Groq limit. “next” or “ok” are sent as text only.")
 
-        self.section(pad, "Keys")
-        keys = tk.Frame(pad, bg=BG)
+        card = self.section(pad, "Keys")
+        keys = tk.Frame(card, bg=BG)
         keys.pack(anchor="w")
         button(keys, "Change Groq key", lambda: self.run("change_key")).pack(side="left", padx=(0, 8))
         button(keys, "Backup key", lambda: self.run("backup_key")).pack(side="left", padx=(0, 8))
         button(keys, "Remove key", lambda: self.run("remove_key")).pack(side="left")
 
-        self.section(pad, "About")
-        tk.Label(pad, text=f"Hotkey: {state['hotkey']}   (change it in config.json)", bg=BG, fg=DIM,
-                 font=SMALL).pack(anchor="w")
+        tk.Label(pad, text=f"Hotkey: {state['hotkey']}   (change it in config.json)", bg=WIN, fg=DIM,
+                 font=SMALL).pack(anchor="w", padx=4, pady=(14, 0))
 
-        x = (self.win.winfo_screenwidth() - 440) // 2
+        self.round_cards()
+        x = (self.win.winfo_screenwidth() - 460) // 2
         self.win.geometry(f"+{x}+{max(20, self.win.winfo_screenheight() // 6)}")
+        self.win.update_idletasks()
+        self.style_frame()
+
+    def style_frame(self):
+        """Dark title bar and rounded corners on Windows 11 (silently skipped where unsupported)."""
+        try:
+            hwnd = ctypes.windll.user32.GetParent(self.win.winfo_id())
+            on = ctypes.c_int(1)
+            ctypes.windll.dwmapi.DwmSetWindowAttribute(hwnd, 20, ctypes.byref(on), 4)   # immersive dark mode
+            round_ = ctypes.c_int(2)
+            ctypes.windll.dwmapi.DwmSetWindowAttribute(hwnd, 33, ctypes.byref(round_), 4)
+        except Exception:
+            pass
 
     def section(self, parent, text):
-        tk.Label(parent, text=text.upper(), bg=BG, fg=BLUE, font=SMALL).pack(anchor="w", pady=(22, 6))
+        """A small heading plus a rounded-looking panel; returns the panel to put controls in."""
+        tk.Label(parent, text=text.upper(), bg=WIN, fg=BLUE, font=SMALL).pack(anchor="w", padx=6, pady=(14, 5))
+        holder = tk.Canvas(parent, bg=WIN, highlightthickness=0, bd=0)
+        holder.pack(fill="x")
+        card = tk.Frame(holder, bg=BG)
+        item = holder.create_window(18, 14, window=card, anchor="nw")
+        self.cards.append((holder, card, item))
+        return card
+
+    def round_cards(self):
+        """Give every panel the same width and a smooth rounded background (drawn with Pillow)."""
+        self.win.update_idletasks()
+        width = max(card.winfo_reqwidth() for _, card, _ in self.cards) + 36
+        for holder, card, item in self.cards:
+            height = card.winfo_reqheight() + 28
+            big = Image.new("RGB", (width * 4, height * 4), WIN)
+            ImageDraw.Draw(big).rounded_rectangle((0, 0, width * 4 - 1, height * 4 - 1), radius=14 * 4, fill=BG)
+            holder.photo = ImageTk.PhotoImage(big.resize((width, height), Image.LANCZOS))
+            holder.config(width=width, height=height)
+            holder.create_image(0, 0, image=holder.photo, anchor="nw")
+            holder.tag_lower("all")   # keep the picture under the panel's widgets
+            holder.itemconfigure(item, width=width - 36)   # stretch rows so switches line up on the right
 
     def switch(self, parent, text, value, on_change, note=""):
         row = tk.Frame(parent, bg=BG)
@@ -135,7 +172,7 @@ class SettingsWindow:
         tk.Label(row, text=text, bg=BG, fg=FG, font=BODY).pack(side="left")
         Toggle(row, value, on_change).pack(side="right", padx=(24, 0))
         if note:
-            tk.Label(parent, text=note, bg=BG, fg=DIM, font=SMALL, wraplength=380, justify="left").pack(anchor="w")
+            tk.Label(parent, text=note, bg=BG, fg=DIM, font=SMALL, wraplength=360, justify="left").pack(anchor="w", pady=(0, 6))
 
     def opacity_changed(self, value):
         self.percent.config(text=f"{round(value * 100)}%")

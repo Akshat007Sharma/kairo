@@ -13,8 +13,8 @@ Press a hotkey, ask a typed question about what's on your screen, get the answer
 
 ## Voice (optional, off until you use it)
 
-- **🎙 Mic button:** click once and speak, click again when done. Your speech is turned into text with Groq Whisper (`whisper-large-v3-turbo`) and sent as your question. Nothing is recorded until you click, and the audio is never saved. Esc cancels a recording.
-- **🔊 / 🔇 Speaker button:** when on, each answer is read aloud. By default this uses an offline neural voice (Piper, `en_GB-alba-medium`, about 63 MB in the `voices` folder, nothing leaves your PC). Set `tts_local_voice` to `en_US-lessac-medium` for a US voice, or to `""` to use the online voice described next. Download more with `.venv\Scripts\python -m piper.download_voices --download-dir voices <name>`. The online option is a natural Microsoft neural voice (free, via the `edge-tts` package, needs internet). The answer text is sent to Microsoft's online speech service to do this. It is an unofficial endpoint and could stop working; if it fails, Kairo falls back to the robotic offline Windows voice automatically. Change the voice with `tts_voice` in `config.json` (e.g. `en-US-AriaNeural`, `en-US-AvaNeural`, `en-IN-PrabhatNeural` for male) and the speed with `tts_rate` (e.g. `"+10%"`). Diagrams are skipped. Your choice is remembered. Asking a new question or closing the bar stops the voice.
+- **Mic button:** click once and speak, click again when done. Your speech is turned into text with Groq Whisper (`whisper-large-v3-turbo`) and sent as your question. Nothing is recorded until you click, and the audio is never saved. Esc cancels a recording.
+- **Speaker button:** when on, each answer is read aloud. By default this uses an offline neural voice (Piper, `en_GB-alba-medium`, about 63 MB in the `voices` folder, nothing leaves your PC). Set `tts_local_voice` to `en_US-lessac-medium` for a US voice, or to `""` to use the online voice described next. Download more with `.venv\Scripts\python -m piper.download_voices --download-dir voices <name>`. The online option is a natural Microsoft neural voice (free, via the `edge-tts` package, needs internet). The answer text is sent to Microsoft's online speech service to do this. It is an unofficial endpoint and could stop working; if it fails, Kairo falls back to the robotic offline Windows voice automatically. Change the voice with `tts_voice` in `config.json` (e.g. `en-US-AriaNeural`, `en-US-AvaNeural`, `en-IN-PrabhatNeural` for male) and the speed with `tts_rate` (e.g. `"+10%"`). Diagrams are skipped. Your choice is remembered. Asking a new question or closing the bar stops the voice.
 - If the mic gives an error, check Windows Settings > Privacy & security > Microphone and allow desktop apps.
 - Settings in `config.json`: `stt_model`, and `voice_auto_send` (`false` = the transcript waits for you to press Enter).
 
@@ -54,7 +54,7 @@ From a terminal instead (shows errors live):
 
 ## Settings window
 
-Click the ⚙ on the bar, or right-click the tray icon and choose **Settings**. Changes apply straight away and are remembered (in `%APPDATA%\Kairo\window.json`, which wins over `config.json` for these):
+Click the gear on the bar, or right-click the tray icon and choose **Settings**. Changes apply straight away and are remembered (in `%APPDATA%\Kairo\window.json`, which wins over `config.json` for these):
 - **Bar opacity** slider (30% to 100%).
 - **Read answers aloud** on/off.
 - **Skip the screenshot on short follow-ups** on/off.
@@ -82,6 +82,7 @@ Click the ⚙ on the bar, or right-click the tray icon and choose **Settings**. 
 - `voice.py`: microphone recording, speech to text, reading answers aloud
 - `settings_window.py`: the settings window (opacity slider, toggles, key buttons)
 - `setup_window.py`: first-run key window and the how-to-get-a-key slideshow
+- `icons.py`: the smooth line icons on the bar (gear, mic, speaker, send)
 - `markdown_view.py`: shows bold, bullets and text diagrams in the answer
 
 ## Known limits
