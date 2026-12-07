@@ -137,6 +137,7 @@ class Overlay:
         self.thinking, self.think_i = False, 0
         self.minimized = False  # hidden but the chat is kept
         self.final = False      # True once the whole answer has arrived
+        self.look_text = ""     # "Looking at: ..." shown on the top line
         self.voice_fed = None   # sentences of the current answer already sent to the voice (None = not speaking)
         self.setup = None            # the first-run key window, while it is open
         self.settings = None         # the settings window, while it is open
@@ -194,6 +195,8 @@ class Overlay:
         self.answer.pack(fill="both", expand=True)
         self.line_px = tkfont.Font(font=FONT).metrics("linespace") + 5   # + spacing2
         self.md = MarkdownWriter(self.answer, size=FONT[1], bold_color=HIGHLIGHT)  # **bold**, bullets, ``` text diagrams
+        self.answer.tag_configure("you", font=("Segoe UI Variable Text Semibold", 11), foreground=QUESTION, spacing3=4)
+        self.answer.tag_configure("gap", spacing1=14)   # space between one answer and the next question
         self.answer.tag_configure("caret", background=HIGHLIGHT)   # the block cursor while the answer streams in
         # A clickable link in the answer. It has its own background because see-through pixels can't be clicked.
         self.answer.tag_configure("link", foreground=HIGHLIGHT, background="#1a2742", underline=True)
@@ -486,7 +489,8 @@ class Overlay:
         self.show_caret(False)
         self.update_hint()
         verb = "Captured" if CONFIG["capture_when"] == "hotkey" else "Looking at"
-        self.status.config(text=f"{verb}: " + (title[:70] or "your screen"))
+        self.look_text = f"{verb}: " + (title[:70] or "your screen")
+        self.status.config(text=self.look_text)
         if was_visible:
             self.set_alpha(1.0)
             self.y_offset = 0
@@ -517,7 +521,7 @@ class Overlay:
         user32.GetWindowThreadProcessId(self.previous_window, ctypes.byref(owner))
         if owner.value == os.getpid():
             self.previous_window = None
-        self.set_answer(self.target)  # an answer may have finished while the bar was hidden: show it in full
+        self.reset_current(self.target)  # an answer may have finished while the bar was hidden: show it in full
         self.fade_in()
         if self.session is not None and not self.thinking and self.entry.cget("state") == "normal":
             self.entry.focus_force()
@@ -635,7 +639,8 @@ class Overlay:
         if not self.thinking:
             return
         if not self.dots.winfo_ismapped():
-            self.dots.pack(side="top", fill="x", before=self.answer_box if self.answer_box.winfo_ismapped() else None)
+            # under the chat so far (right below your question)
+            self.dots.pack(side="top", fill="x", after=self.answer_box if self.answer_box.winfo_ismapped() else None)
             self.place_window()
         lit = self.think_i % 3
         self.dots.delete("all")
@@ -779,8 +784,7 @@ class Overlay:
         self.voice_fed = None
         self.entry.config(state="disabled")
         self.thinking, self.think_i, self.think_q = True, 0, question
-        self.show_question(question)
-        self.set_answer("")
+        self.start_exchange(question)   # earlier questions and answers stay above
         self.update_hint()
         self.think_tick()
         threading.Thread(target=self.ask_in_background, args=(session, question, screenshot, text_only, retry_shot),
@@ -876,7 +880,7 @@ class Overlay:
                     note = "Backup model \u00b7 " if getattr(session, "used_backup", False) else ""
                     if getattr(session, "text_only_last", False):
                         note += "No new screenshot \u00b7 "
-                    self.show_question(question, note)
+                    self.status.config(text=note.rstrip(" \u00b7") or self.look_text)
                     self.entry.config(state="normal")
                     self.update_hint()
                     self.entry.focus_force()
@@ -891,8 +895,8 @@ class Overlay:
         if self.voice_fed is not None:
             self.speaker.stop()
             self.voice_fed = None
-        self.show_question(question, "Limit reached · ")
-        self.set_answer(message)
+        self.status.config(text="Limit reached")
+        self.reset_current(message)
         self.answer.config(state="normal")
         self.answer.insert("end-1c", " Get a free OpenRouter key (openrouter.ai/keys) → ", ("link",))
         self.answer.config(state="disabled")
@@ -932,10 +936,39 @@ class Overlay:
 
     # ---------- answer text (typewriter effect) ----------
 
-    def show_question(self, question, note=""):
-        """The top line shows what you asked, like the promo video ("You: ...")."""
-        room = 110 - len(note)
-        self.status.config(text=f"{note}You: " + question[:room] + ("\u2026" if len(question) > room else ""))
+    def start_exchange(self, question):
+        """Add "You: question" under the chat so far; the new answer will stream in below it."""
+        self.caret_off()
+        self.md.flush()
+        self.answer.config(state="normal")
+        first = self.answer.compare("end-1c", "==", "1.0")
+        if not first:
+            self.answer.insert("end-1c", "\n")
+        self.answer.insert("end-1c", "You: " + question + "\n", ("you",) if first else ("you", "gap"))
+        self.answer.mark_set("current_answer", "end-1c")
+        self.answer.mark_gravity("current_answer", "left")
+        self.answer.config(state="disabled")
+        self.md.reset()
+        self.target, self.shown, self.final = "", 0, False
+        self.follow, self.scroll_pending = True, 0.0
+        self.fit_answer()
+        self.answer.see("end")
+
+    def reset_current(self, text=""):
+        """Replace only the newest answer (earlier ones stay)."""
+        self.answer.config(state="normal")
+        start = "current_answer" if "current_answer" in self.answer.mark_names() else "1.0"
+        self.answer.delete(start, "end-1c")
+        self.answer.config(state="disabled")
+        self.md.reset()
+        self.target, self.shown = text, len(text)
+        self.md.write(text)
+        if text:
+            self.md.flush()
+        self.last_lines = 0
+        self.fit_answer()
+        if self.follow:
+            self.answer.see("end")
 
     def caret_off(self):
         ranges = self.answer.tag_ranges("caret")
@@ -1001,6 +1034,7 @@ class Overlay:
         self.final = bool(text)  # an empty reset is not a finished answer
         self.answer.config(state="normal")
         self.answer.delete("1.0", "end")
+        self.answer.mark_unset("current_answer")
         self.answer.config(state="disabled")
         self.md.reset()
         self.md.write(text)
@@ -1013,7 +1047,7 @@ class Overlay:
         this smooths them into a steady flow."""
         if not text.startswith(self.target[:self.shown]):
             was_final = self.final
-            self.set_answer("")  # the text changed under us (e.g. hidden reasoning removed): restart
+            self.reset_current("")  # the text changed under us (e.g. hidden reasoning removed): restart this answer
             self.final = was_final
         self.target = text
         if not self.typing:
@@ -1041,7 +1075,7 @@ class Overlay:
 
     def fit_answer(self):
         """Show/hide the answer area and size the window to fit it (the bottom edge stays put)."""
-        if not self.target:
+        if self.answer.compare("end-1c", "==", "1.0"):   # nothing in the chat yet
             if self.answer_box.winfo_ismapped():
                 self.answer_box.pack_forget()
             self.last_lines = 0
