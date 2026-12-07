@@ -348,7 +348,49 @@ def key_box(parent):
     entry = tk.Entry(box, show="•", bg="#1d1d21", fg=FG, insertbackground=FG, bd=0,
                      font=MONO, relief="flat", selectbackground="#555a70", selectforeground=FG)
     box.create_window(220, 24, window=entry, width=400, height=28)
+    add_paste_menu(box, entry)
     return box, entry, image
+
+
+def add_paste_menu(box, entry):
+    """Right-click the key box -> Paste (what the guide's last slide shows). Works on the border too."""
+    menu = tk.Menu(entry, tearoff=0, bg="#2b2b30", fg=FG, activebackground=ACCENT, activeforeground="#ffffff",
+                   disabledforeground="#6c6c75", bd=1, relief="flat")
+
+    def clipboard():
+        try:
+            return entry.clipboard_get().strip()   # a copied key often comes with a space or line break
+        except tk.TclError:
+            return ""                              # clipboard empty, or holds a picture
+
+    def paste():
+        text = clipboard()
+        if not text:
+            return
+        if entry.selection_present():
+            entry.delete("sel.first", "sel.last")
+        entry.insert("insert", text)
+        entry.focus_set()
+
+    menu.add_command(label="Paste", command=paste)
+    menu.add_separator()
+    menu.add_command(label="Clear", command=lambda: (entry.delete(0, "end"), entry.focus_set()))
+
+    def popup(e):
+        entry.focus_set()
+        menu.entryconfigure("Paste", state="normal" if clipboard() else "disabled")
+        menu.entryconfigure("Clear", state="normal" if entry.get() else "disabled")
+        try:
+            menu.tk_popup(e.x_root, e.y_root)
+        finally:
+            menu.grab_release()
+
+    clicks = ["<Button-3>"] + (["<Button-2>", "<Control-Button-1>"] if sys.platform == "darwin" else [])
+    for widget in (entry, box):
+        for click in clicks:          # Mac: right-click is Button-2 in Tk, and Control-click also counts
+            widget.bind(click, popup)
+    entry.paste_from_clipboard = paste   # for tests
+    entry.paste_menu = menu
 
 
 def link(parent, text, command):
