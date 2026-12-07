@@ -200,9 +200,16 @@ class Overlay:
         self.answer.tag_bind("link", "<Enter>", lambda e: self.answer.config(cursor="hand2"))
         self.answer.tag_bind("link", "<Leave>", lambda e: self.answer.config(cursor="arrow"))
         self.answer.tag_bind("link", "<ButtonRelease-1>", lambda e: self.get_backup_key())
-        # Shift + mouse wheel scrolls wide diagrams sideways.
-        self.answer.bind("<Shift-MouseWheel>",
-                         lambda e: self.answer.xview_scroll(-1 if e.delta > 0 else 1, "units"))
+        # Scrolling. The answer's background is see-through, and see-through pixels don't receive the mouse,
+        # so the wheel is caught on BOTH windows of the bar (anywhere over it) and smoothly scrolls the answer.
+        # Shift + wheel scrolls wide diagrams sideways.
+        self.follow = True          # keep showing the newest line while the answer streams in
+        self.scroll_anim, self.scroll_pending = 0, 0.0
+        for window in (self.root, self.back, self.answer):   # the answer itself too, to replace Tk's jumpy default
+            window.bind("<MouseWheel>", self.on_wheel)
+        # A slim scroll bar on the right edge, shown only when the answer is longer than the box.
+        self.thumb = tk.Canvas(self.answer_box, bg=BG, highlightthickness=0, bd=0, width=6)
+        self.answer.config(yscrollcommand=self.update_thumb)
 
         # Input row at the bottom: the question box, then mic, speaker and the round send button.
         row = tk.Frame(self.root, bg=BG)
@@ -943,8 +950,53 @@ class Overlay:
             self.answer.insert("end-1c", "\u2002", ("caret",))
             self.answer.config(state="disabled")
 
+    def on_wheel(self, event):
+        if not self.answer_box.winfo_ismapped():
+            return "break"
+        if event.state & 0x1:   # Shift held: sideways, for wide diagrams
+            self.answer.xview_scroll(-1 if event.delta > 0 else 1, "units")
+            return "break"
+        top, bottom = self.answer.yview()
+        if bottom - top >= 1.0:
+            return "break"      # everything already fits
+        # 3 lines per wheel notch (touchpads send smaller steps). Notches add up and are eased out
+        # over a few frames, so scrolling glides instead of jumping a whole line at a time.
+        self.scroll_pending += -event.delta / 120 * 3 * self.line_px
+        if not self.scroll_anim:
+            self.scroll_anim = 1
+            self.scroll_tick()
+        return "break"
+
+    def scroll_tick(self):
+        move = round(self.scroll_pending * 0.35) or (1 if self.scroll_pending > 0.5 else -1 if self.scroll_pending < -0.5 else 0)
+        if move == 0:
+            self.scroll_pending, self.scroll_anim = 0.0, 0
+            self.follow = self.answer.yview()[1] >= 0.999   # back at the end: follow new text again
+            return
+        before = self.answer.yview()
+        self.answer.yview_scroll(move, "pixels")
+        self.scroll_pending -= move
+        if self.answer.yview() == before:   # hit the top or the bottom
+            self.scroll_pending = 0.0
+        self.follow = self.answer.yview()[1] >= 0.999
+        self.root.after(12, self.scroll_tick)
+
+    def update_thumb(self, first, last):
+        """Draw the slim scroll bar (hidden when the whole answer fits)."""
+        first, last = float(first), float(last)
+        if last - first >= 0.999:
+            self.thumb.place_forget()
+            return
+        h = self.answer_box.winfo_height()
+        self.thumb.place(relx=1.0, x=-10, y=6, width=6, height=max(10, h - 12))
+        self.thumb.delete("all")
+        track = max(10, h - 12)
+        y0, y1 = first * track, max(first * track + 16, last * track)
+        self.thumb.create_line(3, y0 + 3, 3, y1 - 3, fill=DIM, width=4, capstyle="round")
+
     def set_answer(self, text):
         """Show text immediately, replacing whatever was there. Also resets the typewriter."""
+        self.follow, self.scroll_pending = True, 0.0
         self.target, self.shown = text, len(text)
         self.final = bool(text)  # an empty reset is not a finished answer
         self.answer.config(state="normal")
@@ -982,7 +1034,8 @@ class Overlay:
         self.caret_off()
         self.md.write(new)
         self.caret_on()
-        self.answer.see("end")
+        if self.follow:   # only while you haven't scrolled up to read something
+            self.answer.see("end")
         self.fit_answer()
         self.root.after(14, self.type_tick)  # about 70 letters per second
 
