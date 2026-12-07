@@ -90,6 +90,7 @@ class IconButton(tk.Canvas):
         super().__init__(parent, width=size, height=size, bg=bg, highlightthickness=0, bd=0, cursor="hand2")
         self.kind, self.command, self.size = kind, command, size
         self.base_bg, self.color, self.hover_color = bg, color, hover_color
+        self.solid_bg = bg if bg.startswith("#") else "#0c1222"   # a real colour for hover fades
         self.hover_bg, self.disc = hover_bg, disc
         self.level = 0.0            # 0 = idle, 1 = hovered
         self.anim = 0
@@ -131,18 +132,20 @@ class IconButton(tk.Canvas):
             back = _mix(self.disc, "#ffffff", 0.18 * self.level)
             icon_color = "#ffffff"
         else:
-            back = _mix(self.base_bg, self.hover_bg, self.level)
+            back = _mix(self.solid_bg, self.hover_bg, self.level)
             icon_color = _mix(self.color, self.hover_color, self.level)
         key = (self.kind, icon_color, back)
         if key not in self.cache:
             big = Image.new("RGBA", (s * SS, s * SS), (0, 0, 0, 0))
-            if back != self.base_bg or self.disc:
+            if back != self.solid_bg or self.disc:
                 ImageDraw.Draw(big).ellipse((0, 0, s * SS - 1, s * SS - 1), fill=back)
             big = big.resize((s, s), Image.LANCZOS)
             inset = round(s * 0.2) if self.disc else round(s * 0.1)
             icon = draw_icon(self.kind, s - 2 * inset, icon_color)
             big.alpha_composite(icon, (inset, inset))
-            base = Image.new("RGBA", (s, s), self.base_bg)
+            # On a Mac the bar's background is truly see-through ("systemTransparent"): keep the icon's
+            # own transparency then, instead of flattening it onto a colour.
+            base = Image.new("RGBA", (s, s), self.base_bg if self.base_bg.startswith("#") else (0, 0, 0, 0))
             base.alpha_composite(big)
             if len(self.cache) > 64:
                 self.cache.clear()

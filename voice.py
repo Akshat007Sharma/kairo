@@ -9,6 +9,7 @@ import os
 import queue
 import re
 import subprocess
+import sys
 import tempfile
 import threading
 import wave
@@ -102,8 +103,9 @@ def speech_chunks(text: str, final: bool) -> list:
     return chunks + rest
 
 
-class WindowsSpeaker:
-    """Reads text aloud with the voice that comes with Windows. No install, no limits, works offline."""
+class SystemSpeaker:
+    """Reads text aloud with the voice that comes with the computer (Windows: System.Speech, Mac: say).
+    No install, no limits, works offline."""
     SCRIPT = ("[Console]::InputEncoding = [Text.Encoding]::UTF8; Add-Type -AssemblyName System.Speech; "
               "$s = New-Object System.Speech.Synthesis.SpeechSynthesizer; $s.Rate = {rate}; "
               "$s.Speak([Console]::In.ReadToEnd())")
@@ -116,9 +118,12 @@ class WindowsSpeaker:
         self.stop()
         if not text:
             return
-        self.proc = subprocess.Popen(
-            ["powershell", "-NoProfile", "-NonInteractive", "-Command", self.SCRIPT.format(rate=self.rate)],
-            stdin=subprocess.PIPE, creationflags=0x08000000)  # no console window
+        if sys.platform == "darwin":
+            self.proc = subprocess.Popen(["say", "-f", "-"], stdin=subprocess.PIPE)   # reads the text from stdin
+        else:
+            self.proc = subprocess.Popen(
+                ["powershell", "-NoProfile", "-NonInteractive", "-Command", self.SCRIPT.format(rate=self.rate)],
+                stdin=subprocess.PIPE, creationflags=0x08000000)  # no console window
         self.proc.stdin.write(text.encode("utf-8"))
         self.proc.stdin.close()
 
@@ -162,7 +167,7 @@ class Speaker:
         self.rate = rate
         self.local_path = Path(__file__).parent / "voices" / f"{local_voice}.onnx" if local_voice else None
         self.local = None  # the offline Piper voice, loaded on first use
-        self.fallback = WindowsSpeaker()
+        self.fallback = SystemSpeaker()
         self.generation = 0  # bumped on every speak/stop so older playback knows to quit
         self.lock = threading.Lock()
         self.play_lock = threading.Lock()  # only one sentence plays at a time
@@ -210,7 +215,7 @@ class Speaker:
             item = files.get()
             if item is None:
                 return
-            if isinstance(item, tuple):   # ("FAIL", rest): online voice unavailable, the Windows voice reads the rest
+            if isinstance(item, tuple):   # ("FAIL", rest): online voice unavailable, the built-in voice reads the rest
                 if self._alive(gen) and item[1]:
                     self.fallback.speak(item[1])
                 return
@@ -256,6 +261,16 @@ class Speaker:
 
     def _play(self, path, gen):
         import time
+        if sys.platform == "darwin":   # Mac: the built-in afplay player; stopping = ending that process
+            with self.play_lock:
+                if not self._alive(gen):
+                    return
+                proc = subprocess.Popen(["afplay", path])
+                while self._alive(gen) and proc.poll() is None:
+                    time.sleep(0.05)
+                if proc.poll() is None:
+                    proc.terminate()
+            return
         with self.play_lock:
             if not self._alive(gen):
                 return

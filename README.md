@@ -77,7 +77,7 @@ Click the gear on the bar, or right-click the tray icon and choose **Settings**.
 | `opacity` | How solid the background is: 1.0 is fully solid, lower is more see-through (default 0.78). |
 | `text_opacity` | How solid the words are (default 1.0, minimum 0.4). |
 | `max_image_width` | Screenshots wider than this are shrunk before sending. |
-| `read_screen_text` | Also read the text on screen with Windows' built-in OCR (on your PC) and send it with the screenshot, so code and small text are quoted and line-numbered correctly. Windows only. |
+| `read_screen_text` | Also read the text on screen with the computer's built-in OCR (Windows OCR, or Apple's Vision on a Mac) and send it with the screenshot, so code and small text are quoted and line-numbered correctly. |
 | `max_answer_tokens` | Upper limit on answer length. |
 | `history_exchanges` | How many earlier question/answer pairs are sent with each new question (default 4). Older ones stay on screen, but the model stops seeing them, so long sessions don't get more expensive. |
 | `system_prompt` | The instructions the model gets before your question. |

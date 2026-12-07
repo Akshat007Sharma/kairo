@@ -22,11 +22,18 @@ from keystore import delete_backup_key, load_backup_key, save_backup_key, save_k
 
 BG, FG, DIM, ACCENT, GOOD, BAD = "#2a2a2e", "#ececec", "#9a9a9f", "#3c3c42", "#7bd88f", "#ff8a8a"
 BLUE = "#5b8def"
-TITLE = ("Segoe UI Variable Display Semibold", 18)
-BODY = ("Segoe UI Variable Text", 11)
-BOLD = ("Segoe UI Variable Text Semibold", 11)
-SMALL = ("Segoe UI Variable Text", 9)
-MONO = ("Cascadia Mono", 10)
+if sys.platform == "darwin":   # Mac fonts, a bit bigger (Mac points look smaller than Windows points)
+    TITLE = ("Helvetica Neue Medium", 22)
+    BODY = ("Helvetica Neue", 14)
+    BOLD = ("Helvetica Neue Medium", 14)
+    SMALL = ("Helvetica Neue", 12)
+    MONO = ("Menlo", 13)
+else:
+    TITLE = ("Segoe UI Variable Display Semibold", 18)
+    BODY = ("Segoe UI Variable Text", 11)
+    BOLD = ("Segoe UI Variable Text Semibold", 11)
+    SMALL = ("Segoe UI Variable Text", 9)
+    MONO = ("Cascadia Mono", 10)
 
 W, H = 520, 330          # width of the slideshow area, base height of the window
 VIEW_H = 320             # height of the sliding area
@@ -279,7 +286,7 @@ class Slideshow:
                 canvas.create_image(W // 2, ART_H // 2, image=img)
             except tk.TclError:
                 art(canvas)
-            tk.Label(f, text=title, bg=BG, fg=FG, font=("Segoe UI Variable Display Semibold", 14)).pack(anchor="w", padx=40)
+            tk.Label(f, text=title, bg=BG, fg=FG, font=(TITLE[0], TITLE[1] - 4)).pack(anchor="w", padx=40)
             tk.Label(f, text=text, bg=BG, fg=DIM, font=BODY, justify="left", wraplength=W - 80).pack(anchor="w", padx=40, pady=(4, 0))
             self.frames.append(f)
 

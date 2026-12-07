@@ -1,7 +1,7 @@
 groq==1.7.0
 mss==10.2.0
 pillow==13.0.0
-pystray==0.19.5
+pystray==0.19.5; sys_platform == "win32"
 sounddevice==0.5.6
 edge-tts==7.4.2
 piper-tts==1.9.0
@@ -13,3 +13,7 @@ winrt-Windows.Globalization==4!10.0.28000.2957; sys_platform == "win32"
 winrt-Windows.Graphics.Imaging==4!10.0.28000.2957; sys_platform == "win32"
 winrt-Windows.Media.Ocr==4!10.0.28000.2957; sys_platform == "win32"
 winrt-Windows.Storage.Streams==4!10.0.28000.2957; sys_platform == "win32"
+# Mac only: menu bar app, focus switching, the hotkey (Quartz) and OCR (Apple Vision).
+pyobjc-framework-Cocoa==13.1; sys_platform == "darwin"
+pyobjc-framework-Quartz==13.1; sys_platform == "darwin"
+pyobjc-framework-Vision==13.1; sys_platform == "darwin"

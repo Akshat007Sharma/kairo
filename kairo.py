@@ -4,8 +4,6 @@ Threads: Windows delivers the hotkey on its own thread, Groq calls run on
 worker threads, and only the main thread touches the Tk window. They talk to
 the main thread through a queue that the window checks every 50 ms.
 """
-import ctypes
-import ctypes.wintypes
 import json
 import os
 import queue
@@ -21,7 +19,6 @@ from pathlib import Path
 from assistant import ChatSession
 from capture import grab_screen_as_base64
 import groq
-import pystray
 from PIL import Image, ImageDraw, ImageTk
 
 from hotkey import listen
@@ -34,12 +31,12 @@ from screen_check import fingerprint, mentions_screen, needs_screenshot, screen_
 from settings_window import MIN_OPACITY, MIN_TEXT_OPACITY, SettingsWindow
 from icons import IconButton
 from setup_window import SetupWindow
+import desktop
+from desktop import MAC
 
 CONFIG = json.loads((Path(__file__).parent / "config.json").read_text(encoding="utf-8"))
 
-# Make Windows report real pixel sizes, so the bar isn't blurry or misplaced on scaled screens.
-ctypes.windll.shcore.SetProcessDpiAwareness(2)
-user32 = ctypes.windll.user32
+desktop.setup_process()   # Windows: real pixel sizes on scaled screens, so the bar isn't blurry
 
 LAYOUT_FILE = KEY_FILE.parent / "window.json"   # remembers where you put the bar and how big it is
 MIN_W, MIN_H = 420, 118
@@ -54,9 +51,10 @@ PILL_H = 48                # height of the rounded question box
 #   - the window with the words in front. Every pixel of colour KEY in it is made fully
 #     transparent by Windows, so only words, icons and dots are drawn (its level = the Words slider).
 # KEY is one step away from the backing colour, so the soft edges of letters blend into it cleanly.
+# On a Mac there is real window transparency, so the see-through colours are Tk's "systemTransparent".
 BACK_BG = "#0c1222"       # rgba(12,18,34)
-BG = KEY = "#0c1223"
-CORNER_KEY = "#ff00fe"    # the backing window's own see-through colour (outside the rounded corners)
+BG = KEY = "systemTransparent" if MAC else "#0c1223"
+CORNER_KEY = "systemTransparent" if MAC else "#ff00fe"   # the backing window's see-through colour
 BORDER = "#333845"        # white at 16% over the navy
 FIELD = "#242a38"         # white at 10% over the navy: the question box
 FG = "#eaf1ff"            # answer text
@@ -68,8 +66,10 @@ DIM = "#6c7690"           # icons that are off, small controls
 HINT = "#7d8392"          # placeholder text in the question box (45% white)
 HOVER = "#1f2840"         # round highlight behind an icon under the mouse
 SEND = "#3b7bf0"
-FONT = ("Segoe UI Variable Text", 13)
-QFONT = ("Segoe UI Variable Text Semibold", 10)
+UI_FONT = "Helvetica Neue" if MAC else "Segoe UI Variable Text"
+UI_FONT_SEMI = "Helvetica Neue Medium" if MAC else "Segoe UI Variable Text Semibold"
+FONT = (UI_FONT, 15 if MAC else 13)      # Mac points are smaller on screen than Windows points
+QFONT = (UI_FONT_SEMI, 12 if MAC else 10)
 
 
 def _mix(a, b, t):
@@ -106,10 +106,8 @@ def limit_message(e) -> str:
             "Groq says wait, so you can keep going. Your question is still in the box: press Enter to ask again.\n")
 
 
-def window_title(hwnd) -> str:
-    buf = ctypes.create_unicode_buffer(256)
-    user32.GetWindowTextW(hwnd, buf, 256)
-    return buf.value
+def window_title(app) -> str:
+    return desktop.app_title(app)
 
 
 class Overlay:
@@ -148,7 +146,10 @@ class Overlay:
         self.root = tk.Tk()
         self.root.overrideredirect(True)        # no title bar or borders
         self.root.attributes("-topmost", True)  # always on top
-        self.root.attributes("-transparentcolor", KEY)  # KEY-coloured pixels are see-through (and click-through)
+        if MAC:
+            self.root.attributes("-transparent", True)    # see-through wherever nothing is drawn
+        else:
+            self.root.attributes("-transparentcolor", KEY)  # KEY-coloured pixels are see-through (and click-through)
         self.root.configure(bg=BG)
         CONFIG.setdefault("text_opacity", 1.0)
         self.vis = 0.0   # 0 = hidden, 1 = fully shown (multiplied with both sliders)
@@ -157,7 +158,10 @@ class Overlay:
         self.back = tk.Toplevel(self.root)
         self.back.overrideredirect(True)
         self.back.attributes("-topmost", True)
-        self.back.attributes("-transparentcolor", CORNER_KEY)  # the area outside the rounded corners
+        if MAC:
+            self.back.attributes("-transparent", True)
+        else:
+            self.back.attributes("-transparentcolor", CORNER_KEY)  # the area outside the rounded corners
         self.back.configure(bg=CORNER_KEY)
         self.back.withdraw()
         self.back_canvas = tk.Canvas(self.back, bg=CORNER_KEY, highlightthickness=0, bd=0, width=1, height=1)
@@ -203,7 +207,7 @@ class Overlay:
         self.answer.pack(fill="both", expand=True)
         self.line_px = tkfont.Font(font=FONT).metrics("linespace") + 5   # + spacing2
         self.md = MarkdownWriter(self.answer, size=FONT[1], bold_color=HIGHLIGHT)  # **bold**, bullets, ``` text diagrams
-        self.answer.tag_configure("you", font=("Segoe UI Variable Text Semibold", 11), foreground=QUESTION, spacing3=4)
+        self.answer.tag_configure("you", font=(UI_FONT_SEMI, 13 if MAC else 11), foreground=QUESTION, spacing3=4)
         self.answer.tag_configure("gap", spacing1=14)   # space between one answer and the next question
         self.answer.tag_configure("caret", background=HIGHLIGHT)   # the block cursor while the answer streams in
         # A clickable link in the answer. It has its own background because see-through pixels can't be clicked.
@@ -236,6 +240,8 @@ class Overlay:
         self.back.bind("<Button-3>", lambda e: self.copy_popup(e) if self.in_answer(e) else None)
         self.root.bind("<Control-c>", self.on_copy_key)
         self.root.bind("<Control-C>", self.on_copy_key)
+        if MAC:
+            self.root.bind("<Command-c>", self.on_copy_key)   # Cmd+C, the Mac way
         # A slim scroll bar on the right edge, shown only when the answer is longer than the box.
         self.thumb = tk.Canvas(self.answer_box, bg=BG, highlightthickness=0, bd=0, width=6)
         self.answer.config(yscrollcommand=self.update_thumb)
@@ -275,9 +281,7 @@ class Overlay:
         self.answer.bind("<Configure>", lambda e: self.root.after_idle(self.fit_answer))
 
         # Invisible strips along every edge and corner, like a normal window frame.
-        cursors = {"n": "sb_v_double_arrow", "s": "sb_v_double_arrow",
-                   "e": "sb_h_double_arrow", "w": "sb_h_double_arrow",
-                   "nw": "size_nw_se", "se": "size_nw_se", "ne": "size_ne_sw", "sw": "size_ne_sw"}
+        cursors = desktop.CURSORS
         t, c = 5, 12  # strip thickness, corner size (pixels)
         zones = {  # edge: (relx, rely, relwidth, relheight, x, y, width, height)
             "n":  dict(relx=0, rely=0, relwidth=1, height=t, x=c, width=-2 * c),
@@ -385,8 +389,14 @@ class Overlay:
         if w < 2 or h < 2 or self.back_drawn == (w, h, self.pill_box):
             return
         self.back_drawn = (w, h, self.pill_box)
-        img = Image.new("RGB", (w, h), CORNER_KEY)
-        ImageDraw.Draw(img).rounded_rectangle((0, 0, w - 1, h - 1), radius=RADIUS, fill=BACK_BG, outline=BORDER, width=2)
+        if MAC:   # see-through outside the corners, so the edge can be smoothed (drawn 4x, then shrunk)
+            big = Image.new("RGBA", (w * 2, h * 2), (0, 0, 0, 0))
+            ImageDraw.Draw(big).rounded_rectangle((0, 0, w * 2 - 1, h * 2 - 1), radius=RADIUS * 2, fill=BACK_BG,
+                                                  outline=BORDER, width=4)
+            img = big.resize((w, h), Image.LANCZOS)
+        else:
+            img = Image.new("RGB", (w, h), CORNER_KEY)
+            ImageDraw.Draw(img).rounded_rectangle((0, 0, w - 1, h - 1), radius=RADIUS, fill=BACK_BG, outline=BORDER, width=2)
         px, py, pw, ph = self.pill_box
         if pw > 4 and ph > 4:
             big = Image.new("RGB", (pw * 4, ph * 4), BACK_BG)
@@ -414,10 +424,7 @@ class Overlay:
         if self.in_pill(event) or self.in_answer(event):
             self.back.config(cursor="xterm")
             return
-        cursors = {"n": "sb_v_double_arrow", "s": "sb_v_double_arrow", "e": "sb_h_double_arrow",
-                   "w": "sb_h_double_arrow", "nw": "size_nw_se", "se": "size_nw_se",
-                   "ne": "size_ne_sw", "sw": "size_ne_sw", "": "fleur"}
-        self.back.config(cursor=cursors[self.back_edge(event)])
+        self.back.config(cursor=desktop.CURSORS[self.back_edge(event)])
 
     def back_press(self, event):
         if self.in_answer(event):   # between letters of the answer: start selecting text
@@ -581,9 +588,7 @@ class Overlay:
 
     def stack_back(self):
         """Keep the backing window directly under the words window, never above it."""
-        front = user32.GetParent(self.root.winfo_id())
-        back = user32.GetParent(self.back.winfo_id())
-        user32.SetWindowPos(back, front, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010)  # NOSIZE | NOMOVE | NOACTIVATE
+        desktop.keep_below(self.back, self.root)
 
     def set_speak(self, on):
         self.speak_on = on
@@ -623,10 +628,8 @@ class Overlay:
         if not was_visible:
             # The window in front right now is the one you are looking at: remember it,
             # so Esc can return to it and the bar can show what it will look at.
-            self.previous_window = user32.GetForegroundWindow()
-            owner = ctypes.wintypes.DWORD()
-            user32.GetWindowThreadProcessId(self.previous_window, ctypes.byref(owner))
-            if owner.value == os.getpid():
+            self.previous_window = desktop.foreground_app()
+            if desktop.is_own(self.previous_window):
                 self.previous_window = None  # that is our own hidden window, not the app you were using
         title = window_title(self.previous_window) if self.previous_window else ""
 
@@ -670,10 +673,8 @@ class Overlay:
 
     def restore(self):
         self.minimized = False
-        self.previous_window = user32.GetForegroundWindow()
-        owner = ctypes.wintypes.DWORD()
-        user32.GetWindowThreadProcessId(self.previous_window, ctypes.byref(owner))
-        if owner.value == os.getpid():
+        self.previous_window = desktop.foreground_app()
+        if desktop.is_own(self.previous_window):
             self.previous_window = None
         self.reset_current(self.target)  # an answer may have finished while the bar was hidden: show it in full
         self.fade_in()
@@ -732,7 +733,7 @@ class Overlay:
             self.back.withdraw()
             self.y_offset = 0
             if self.previous_window:
-                user32.SetForegroundWindow(self.previous_window)  # back to your slides
+                desktop.activate(self.previous_window)  # back to your slides
         self.animate(220, step, done)
 
     # ---------- voice ----------
@@ -813,16 +814,10 @@ class Overlay:
 
     def round_corners(self):
         """Stop Windows 11 from adding its own corners/border to the backing window. Needs the real top-level handle."""
-        hwnd = user32.GetParent(self.back.winfo_id())
-        corner = ctypes.c_int(1)  # DWMWCP_DONOTROUND: the bar draws its own, rounder corners
-        ctypes.windll.dwmapi.DwmSetWindowAttribute(hwnd, 33, ctypes.byref(corner), ctypes.sizeof(corner))
-        ex = user32.GetWindowLongW(hwnd, -20)
-        user32.SetWindowLongW(hwnd, -20, ex | 0x08000000)   # WS_EX_NOACTIVATE: clicking it never steals focus
+        desktop.prepare_back_window(self.back)
 
     def work_area(self):
-        work = ctypes.wintypes.RECT()
-        user32.SystemParametersInfoW(0x0030, 0, ctypes.byref(work), 0)  # SPI_GETWORKAREA
-        return work
+        return desktop.work_area(self.root)
 
     def place_window(self):
         """Put the bar where the user left it (or bottom centre the first time).
@@ -899,13 +894,7 @@ class Overlay:
         to the foreground window's input thread for a moment is the standard
         way around that.
         """
-        hwnd = user32.GetParent(self.root.winfo_id())
-        fg_thread = user32.GetWindowThreadProcessId(user32.GetForegroundWindow(), None)
-        our_thread = ctypes.windll.kernel32.GetCurrentThreadId()
-        user32.AttachThreadInput(our_thread, fg_thread, True)
-        user32.SetForegroundWindow(hwnd)
-        user32.AttachThreadInput(our_thread, fg_thread, False)
-        self.entry.focus_force()
+        desktop.take_focus(self.root, self.entry)
 
     # ---------- asking ----------
 
@@ -1251,8 +1240,29 @@ class Overlay:
             self.answer_box.config(height=1 if self.user_height else height)
             self.place_window()
 
+MENU = [   # (label, event) for the tray icon on Windows and the menu bar on a Mac
+    ("Ask about my screen", "hotkey"), ("Settings", "settings"), ("Change API key", "setup"),
+    ("Backup key (OpenRouter)", "backup_setup"), ("Remove saved API key", "remove_key"),
+]
+
+
+def start_mac_menu(overlay):
+    """Mac: no tray icon (it would fight Tk for the main thread); the same items go in the menu bar
+    under "Kairo", and Cmd+Q quits."""
+    bar = tk.Menu(overlay.root)
+    app = tk.Menu(bar, name="apple", tearoff=0)
+    for label, event in MENU:
+        app.add_command(label=label, command=lambda ev=event: overlay.events.put((ev,)))
+    bar.add_cascade(menu=app)
+    overlay.root.config(menu=bar)
+    overlay.root.createcommand("tk::mac::Quit", lambda: overlay.events.put(("quit",)))
+    overlay.root.createcommand("tk::mac::ReopenApplication", lambda: overlay.events.put(("hotkey",)))  # Dock icon click
+    overlay.root.createcommand("tk::mac::ShowPreferences", lambda: overlay.events.put(("settings",)))
+
+
 def start_tray(overlay):
     """Tray icon (bottom-right of the taskbar) so there is a way to quit without a console."""
+    import pystray
     img = Image.open(Path(__file__).parent / "kairo_icon.png")  # the Kairo logo
     menu = pystray.Menu(
         pystray.MenuItem("Ask about my screen", lambda: overlay.events.put(("hotkey",)), default=True),
@@ -1267,46 +1277,27 @@ def start_tray(overlay):
     return icon
 
 
-def claim_single_instance(name="Kairo"):
-    """Only one Kairo runs at a time. Launching it again (shortcut, Start menu, double-click) just
-    wakes the copy that is already running, which keeps its setup window or chat exactly as they were.
-    Returns the wake-up event for the first copy, or None if another copy is already running."""
-    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
-    k32.CreateEventW.restype = k32.CreateMutexW.restype = ctypes.wintypes.HANDLE
-    event = k32.CreateEventW(None, False, False, "Local\\" + name + "-wake")   # auto-reset: one wake per launch
-    mutex = k32.CreateMutexW(None, False, "Local\\" + name + "-running")
-    if ctypes.get_last_error() == 183:   # ERROR_ALREADY_EXISTS: another Kairo owns the name
-        k32.SetEvent(event)
-        return None
-    claim_single_instance.keep = mutex   # held until Kairo exits; Windows frees it then
-    return event
-
-
-def watch_for_relaunch(event, overlay):
-    """Background thread: each time Kairo is launched again, act as if the hotkey was pressed
-    (that brings an open setup window to the front, or opens the bar)."""
-    k32 = ctypes.windll.kernel32
-    while True:
-        if k32.WaitForSingleObject(event, 0xFFFFFFFF) == 0:
-            overlay.events.put(("hotkey",))
-
-
 def main():
-    wake = claim_single_instance()
+    wake = desktop.claim_single_instance()
     if wake is None:
         return   # the running copy was told to come forward
     overlay = Overlay()
-    threading.Thread(target=watch_for_relaunch, args=(wake, overlay), daemon=True).start()
+    desktop.start_watch(wake, lambda: overlay.events.put(("hotkey",)))
     listen(CONFIG["hotkey"], lambda: overlay.events.put(("hotkey",)))
-    tray = start_tray(overlay)
-    # One-time hint so launching never feels like "nothing happened".
-    overlay.root.after(1200, lambda: tray.notify(f"Press {CONFIG['hotkey']} to ask about your screen.", "Kairo is ready"))
+    tray = None
+    if MAC:
+        start_mac_menu(overlay)
+    else:
+        tray = start_tray(overlay)
+        # One-time hint so launching never feels like "nothing happened".
+        overlay.root.after(1200, lambda: tray.notify(f"Press {CONFIG['hotkey']} to ask about your screen.", "Kairo is ready"))
     if not load_key():
         overlay.events.put(("hotkey",))  # no key yet: open the key window straight away
     try:
         overlay.root.mainloop()
     finally:
-        tray.stop()
+        if tray:
+            tray.stop()
 
 
 if __name__ == "__main__":
@@ -1318,4 +1309,4 @@ if __name__ == "__main__":
             log = KEY_FILE.parent / "kairo.log"
             log.parent.mkdir(parents=True, exist_ok=True)
             log.write_text(traceback.format_exc(), encoding="utf-8")
-            ctypes.windll.user32.MessageBoxW(None, str(e) or "Kairo crashed.", "Kairo", 0x10)
+            desktop.error_box(str(e) or "Kairo crashed.")

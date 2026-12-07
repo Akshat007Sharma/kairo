@@ -1,0 +1,54 @@
+# Builds Kairo.app on one of GitHub's Mac machines (Windows can't build Mac apps).
+# Runs only when started by hand (Actions tab > "Mac build" > Run workflow), because Mac minutes
+# count 10x against the free monthly Actions minutes of a private repo.
+# The result is a downloadable artifact on the run's page, not a public release.
+name: Mac build
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-latest          # Apple Silicon (M1 and newer)
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt pyinstaller==6.22.3
+
+      - name: Quick check that everything imports on a Mac
+        run: python -c "import kairo, desktop, hotkey, ocr, voice, keystore, setup_window, mac_guide, settings_window, assistant, capture; print('imports ok')"
+
+      - name: Build Kairo.app
+        run: |
+          pyinstaller --noconfirm --clean --windowed --name Kairo \
+            --icon kairo_icon.png \
+            --osx-bundle-identifier app.kairo.screen \
+            --add-data "config.json:." --add-data "kairo_icon.png:." --add-data "kairo_logo_blue.ico:." \
+            --add-data "guide/mac:guide/mac" \
+            --exclude-module piper --exclude-module onnxruntime --exclude-module piper_phonemize \
+            kairo.py
+          # macOS refuses microphone access to apps that don't say why they want it.
+          plutil -insert NSMicrophoneUsageDescription -string "Kairo listens only after you click its mic button, to turn your question into text." dist/Kairo.app/Contents/Info.plist
+          # Not signed with a paid Apple ID: sign it "ad hoc" so macOS at least accepts the bundle.
+          codesign --force --deep --sign - dist/Kairo.app
+          ditto -c -k --keepParent dist/Kairo.app Kairo-mac.zip
+          shasum -a 256 Kairo-mac.zip | tee Kairo-mac.zip.sha256
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Kairo-mac
+          path: |
+            Kairo-mac.zip
+            Kairo-mac.zip.sha256
+          retention-days: 14

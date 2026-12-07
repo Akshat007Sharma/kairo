@@ -1,11 +1,12 @@
-"""Reads the text on a screenshot with Windows' own OCR (Windows.Media.Ocr), on this PC, for free.
+"""Reads the text on a screenshot with the computer's own OCR, on the computer, for free:
+Windows.Media.Ocr on Windows, Apple's Vision text recognition on a Mac.
 
 Why: vision models misread small text, like code in an editor (they split lines, invent comments,
 lose line numbers). Sending the exact text next to the screenshot lets the model quote and count
 lines correctly. The words are put back together row by row, so an editor's line number ends up at
 the start of its own line of code.
 
-Only on Windows. Anywhere else (or if the OCR packages are missing) screen_text() returns "".
+If OCR isn't available (or fails), screen_text() returns "" and the screenshot goes out on its own.
 """
 import asyncio
 import sys
@@ -17,10 +18,10 @@ COLUMN_GAP = 2.5      # a gap wider than this many text-heights splits a row int
 
 def screen_text(img) -> str:
     """All text on the screenshot (a PIL image), row by row, top to bottom. "" if OCR isn't available."""
-    if img is None or sys.platform != "win32":
+    if img is None or sys.platform not in ("win32", "darwin"):
         return ""
     try:
-        words = _read_words(img)
+        words = _read_words_mac(img) if sys.platform == "darwin" else _read_words(img)
     except Exception:
         return ""   # OCR is a helper: if it fails, the question still goes out with the screenshot
     return _rows_to_text(words)
@@ -55,6 +56,35 @@ def _read_words(img):
         for word in line.words:
             box = word.bounding_rect
             words.append((box.x / scale, box.y / scale, box.width / scale, box.height / scale, word.text))
+    return words
+
+
+def _read_words_mac(img):
+    """Apple Vision. It returns whole lines (not single words) with boxes measured from the bottom left."""
+    import io
+
+    import Vision
+    from Foundation import NSData
+
+    buf = io.BytesIO()
+    img.convert("RGB").save(buf, format="PNG")
+    data = NSData.dataWithBytes_length_(buf.getvalue(), len(buf.getvalue()))
+    handler = Vision.VNImageRequestHandler.alloc().initWithData_options_(data, None)
+    request = Vision.VNRecognizeTextRequest.alloc().init()
+    request.setRecognitionLevel_(Vision.VNRequestTextRecognitionLevelAccurate)
+    request.setUsesLanguageCorrection_(False)   # code isn't English: don't "correct" it
+    ok, _ = handler.performRequests_error_([request], None)
+    if not ok:
+        return []
+    w, h = img.width, img.height
+    words = []
+    for obs in request.results() or []:
+        best = obs.topCandidates_(1)
+        if not best:
+            continue
+        box = obs.boundingBox()   # 0..1, origin at the bottom left
+        x, y = box.origin.x * w, (1 - box.origin.y - box.size.height) * h
+        words.append((x, y, box.size.width * w, box.size.height * h, str(best[0].string())))
     return words
 
 
