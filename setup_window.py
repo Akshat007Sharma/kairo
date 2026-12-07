@@ -230,8 +230,8 @@ GROQ_SLIDES = [
     ("4.  Copy the key",
      "Click Copy. The key starts with gsk_ and you may not see it again, so copy it right away. Keep it private.",
      art_copy_key),
-    ("5.  Paste it into Kairo",
-     "Come back to this window, press “I have my key”, paste it and press Save.",
+    ("5.  Paste the key",
+     "Press “I have my key”, right-click the box, then click Paste.",
      art_paste_key),
 ]
 
@@ -373,7 +373,6 @@ def add_paste_menu(box, entry):
         entry.focus_set()
 
     menu.add_command(label="Paste", command=paste)
-    menu.add_separator()
     menu.add_command(label="Clear", command=lambda: (entry.delete(0, "end"), entry.focus_set()))
 
     def popup(e):
