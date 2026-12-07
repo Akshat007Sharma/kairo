@@ -1,9 +1,11 @@
 """The Mac "how to get a Groq key" guide: 7 big picture slides (guide/mac/mac_step1.png ... 7).
 
-Used only on macOS (setup_window shows it when you pick "I don't have a key"). Windows keeps its own guide.
+Used on Mac and Windows (setup_window shows it when you pick "No, show me how"). The pictures show a Mac,
+but the steps on console.groq.com are the same on Windows.
 Controls: X closes it, the arrows (or the ← → keys) move between slides with a sideways slide,
 and on the last slide the right arrow becomes "I have my key".
 """
+import sys
 import time
 import tkinter as tk
 import webbrowser
@@ -15,6 +17,7 @@ SLIDES_DIR = Path(__file__).parent / "guide" / "mac"
 COUNT = 7
 IMG_W, IMG_H = 880, 550          # the slides are 16:10 screenshots, shown at this size
 BG, FG, DIM, OFF, BLUE, BTN = "#1f1f23", "#ececec", "#9a9a9f", "#4a4a52", "#5b8def", "#34343a"
+UI = "Segoe UI" if sys.platform == "win32" else "Helvetica"
 SLIDE_MS = 250                   # how long one slide-over takes
 
 
@@ -25,12 +28,16 @@ class MacGuide:
         self.win.title("How to get your free Groq key")
         self.win.configure(bg=BG)
         self.win.resizable(False, False)
+        try:
+            self.win.iconbitmap(str(Path(__file__).parent / "kairo_logo_blue.ico"))
+        except tk.TclError:
+            pass
 
         top = tk.Frame(self.win, bg=BG)
         top.pack(fill="x", padx=16, pady=(12, 8))
-        self.counter = tk.Label(top, bg=BG, fg=DIM, font=("Helvetica", 12))
+        self.counter = tk.Label(top, bg=BG, fg=DIM, font=(UI, 12))
         self.counter.pack(side="left")
-        close = tk.Label(top, text="✕", bg=BG, fg=DIM, font=("Helvetica", 16), cursor="hand2", padx=6)
+        close = tk.Label(top, text="✕", bg=BG, fg=DIM, font=(UI, 16), cursor="hand2", padx=6)
         close.pack(side="right")
         close.bind("<Button-1>", lambda e: self.close())
         close.bind("<Enter>", lambda e: close.config(fg=FG))
@@ -75,7 +82,7 @@ class MacGuide:
         self.win.focus_force()
 
     def _button(self, parent, text, command):
-        b = tk.Label(parent, text=text, bg=BTN, fg=FG, font=("Helvetica", 13), padx=14, pady=6, cursor="hand2")
+        b = tk.Label(parent, text=text, bg=BTN, fg=FG, font=(UI, 13), padx=14, pady=6, cursor="hand2")
         b.bind("<Button-1>", lambda e: command() if b.cget("cursor") == "hand2" else None)
         return b
 

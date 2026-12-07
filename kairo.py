@@ -1111,8 +1111,36 @@ def start_tray(overlay):
     return icon
 
 
+def claim_single_instance(name="Kairo"):
+    """Only one Kairo runs at a time. Launching it again (shortcut, Start menu, double-click) just
+    wakes the copy that is already running, which keeps its setup window or chat exactly as they were.
+    Returns the wake-up event for the first copy, or None if another copy is already running."""
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.CreateEventW.restype = k32.CreateMutexW.restype = ctypes.wintypes.HANDLE
+    event = k32.CreateEventW(None, False, False, "Local\\" + name + "-wake")   # auto-reset: one wake per launch
+    mutex = k32.CreateMutexW(None, False, "Local\\" + name + "-running")
+    if ctypes.get_last_error() == 183:   # ERROR_ALREADY_EXISTS: another Kairo owns the name
+        k32.SetEvent(event)
+        return None
+    claim_single_instance.keep = mutex   # held until Kairo exits; Windows frees it then
+    return event
+
+
+def watch_for_relaunch(event, overlay):
+    """Background thread: each time Kairo is launched again, act as if the hotkey was pressed
+    (that brings an open setup window to the front, or opens the bar)."""
+    k32 = ctypes.windll.kernel32
+    while True:
+        if k32.WaitForSingleObject(event, 0xFFFFFFFF) == 0:
+            overlay.events.put(("hotkey",))
+
+
 def main():
+    wake = claim_single_instance()
+    if wake is None:
+        return   # the running copy was told to come forward
     overlay = Overlay()
+    threading.Thread(target=watch_for_relaunch, args=(wake, overlay), daemon=True).start()
     listen(CONFIG["hotkey"], lambda: overlay.events.put(("hotkey",)))
     tray = start_tray(overlay)
     # One-time hint so launching never feels like "nothing happened".

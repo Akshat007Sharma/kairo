@@ -33,7 +33,7 @@ VIEW_H = 320             # height of the sliding area
 ART_H = 150              # height of the picture on each slide
 CONSOLE_URL = "https://console.groq.com/keys"
 MAC = sys.platform == "darwin"
-MAC_GUIDE = MAC        # Mac users get the big 7-slide Groq guide (mac_guide.py); Windows keeps the slideshow below
+MAC_GUIDE = True       # everyone gets the big 7-slide Groq key guide (mac_guide.py); the Slideshow below is the fallback
 PLACE = "this Mac" if MAC else "this PC"
 GUIDE_DIR = Path(__file__).parent / "guide"   # drop slide1.png ... slide5.png here to use real screenshots
 
