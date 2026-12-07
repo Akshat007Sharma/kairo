@@ -225,6 +225,7 @@
   .minibar .links{gap:22px;font-size:14px;white-space:nowrap}
   @media (max-width:700px){.minibar .links a:not(.pill-btn){display:none}}
   @media (prefers-reduced-motion: reduce){.minibar{transition:none}}
+  @media (prefers-reduced-motion: reduce){.kbar .dots i{animation:dot 1s infinite!important}.caret{animation:blink 1s steps(1) infinite!important}}
 
   /* ---------- tablets and phones ---------- */
   .pdfbar span:last-child{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
@@ -538,7 +539,7 @@
   // The hero bar plays the real app's sequence (illustration): type a question, send it,
   // three dots while it thinks, then the answer streams in with a blue cursor.
   (function () {
-    if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    // Runs even with Reduce Motion on: it is the demo of the app, and it only swaps text, nothing moves around.
     const bar = document.querySelector('.kbar');
     if (!bar) return;
     const field = bar.querySelector('.field'), ans = bar.querySelector('.ans'), q = bar.querySelector('.ktop .kq'), dots = bar.querySelector('.dots');
