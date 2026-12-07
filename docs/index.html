@@ -14,7 +14,8 @@
   }
   *{box-sizing:border-box;margin:0;padding:0}
   body{font-family:Inter,"Segoe UI",system-ui,sans-serif;background:var(--bg);color:var(--ink);-webkit-font-smoothing:antialiased}
-  .wrap{width:1160px;margin:0 auto}
+  .wrap{width:calc(100% - 48px);max-width:1160px;margin:0 auto}
+  html,body{overflow-x:clip}
   kbd{font-family:"JetBrains Mono",monospace;font-size:.82em;background:#fff;border:1px solid #CFDCF0;border-bottom-width:3px;border-radius:7px;padding:2px 8px;color:var(--ink)}
   h2{font-family:"Inter Display",Inter,sans-serif;font-size:44px;letter-spacing:-1.2px;line-height:1.1;font-weight:700}
   .eyebrow{font:600 13px/1 "JetBrains Mono",monospace;letter-spacing:1.5px;text-transform:uppercase;color:var(--blue);margin-bottom:16px}
@@ -223,6 +224,84 @@
   .minibar .links{gap:22px;font-size:14px;white-space:nowrap}
   @media (max-width:700px){.minibar .links a:not(.pill-btn){display:none}}
   @media (prefers-reduced-motion: reduce){.minibar{transition:none}}
+
+  /* ---------- tablets and phones ---------- */
+  .pdfbar span:last-child{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+  @media (max-width:1100px){
+    .hero-grid{grid-template-columns:minmax(0,1fr);gap:48px;padding:40px 0 90px}
+    .hero p.lead{max-width:620px}
+    .privacy{grid-template-columns:1fr;gap:36px;padding:56px}
+    .faq{grid-template-columns:1fr;gap:24px}
+    .bento{grid-template-columns:repeat(2,1fr)}
+    .c4,.c3{grid-column:span 2}.c2{grid-column:span 1}
+    .setup{grid-template-columns:repeat(2,1fr);row-gap:36px}
+    .setup:before{display:none}
+    .f1{right:-8px}.f2{left:-8px}
+  }
+  @media (max-width:700px){
+    .wrap{width:calc(100% - 36px)}
+    nav{padding:18px 0}
+    nav .links a:not(.pill-btn){display:none}
+    .brand{font-size:19px}.brand img{width:34px;height:34px}
+    h1{font-size:46px;letter-spacing:-1.6px}
+    h2{font-size:31px;letter-spacing:-.8px}
+    h2 br{display:none}
+    .lead{font-size:16.5px}
+    .tag{font-size:12.5px;margin-bottom:22px}
+    .hero-grid{padding:20px 0 64px;gap:40px}
+    .hero p.lead{margin:20px 0 26px}
+    .ctas{flex-direction:column;align-items:stretch;gap:12px}
+    .btn{justify-content:center;padding:15px 20px}
+    .fine{text-align:center}
+    .blob.b1{width:320px;height:320px;right:-140px}.blob.b2{width:280px;height:280px}
+    /* screen illustration */
+    .device{padding:8px;border-radius:16px}
+    .screen{height:430px}
+    .pdfbar{height:28px;padding:0 10px;font-size:10.5px;gap:6px}
+    .dot{width:8px;height:8px}
+    .slide{padding:16px 16px}
+    .slide h4{font-size:19px}
+    .slide .sub{font-size:11.5px;margin-bottom:12px}
+    .slide .eq{font-size:12.5px;padding:10px 12px;gap:6px}
+    .slide .arrowlbl{font-size:9.5px}
+    .slide ul{display:none}
+    .kbar{width:calc(100% - 16px);bottom:8px;border-radius:14px;padding:8px 8px 9px}
+    .kbar .ans{font-size:12.5px;line-height:1.5}
+    .kbar .field{height:32px;font-size:12px;padding:0 12px}
+    .ico{width:24px}
+    .send{width:30px;height:30px}
+    .float{position:static;margin-top:12px;animation:none}
+    .mocknote{text-align:center;margin-top:12px}
+    /* sections */
+    section{padding:72px 0}
+    .eyebrow{font-size:12px;margin-bottom:12px}
+    .strip .wrap{grid-template-columns:1fr 1fr}
+    .strip div.s{padding:20px 14px;border-right:0}
+    .strip div.s:nth-child(odd){border-right:1px solid var(--line)}
+    .strip div.s:nth-child(-n+2){border-bottom:1px solid var(--line)}
+    .strip .big{font-size:21px}.strip .sm{font-size:13px}
+    .compare{grid-template-columns:1fr;gap:16px;margin-top:36px}
+    .col{padding:24px 20px;border-radius:18px}
+    .steps li{font-size:15px;gap:12px}
+    .bento{grid-template-columns:1fr;gap:16px;margin-top:36px}
+    .c4,.c3,.c2{grid-column:span 1}
+    .card{padding:24px 20px;border-radius:18px}
+    .keys{gap:6px}
+    .key{font-size:16px;padding:10px 14px;border-radius:11px;border-bottom-width:4px}
+    .plus{font-size:16px}
+    .privacy{padding:36px 20px;border-radius:24px;gap:28px}
+    .pitem{padding:18px 16px;gap:14px}
+    .setup{grid-template-columns:1fr;row-gap:26px;margin-top:36px}
+    .st{display:grid;grid-template-columns:48px 1fr;column-gap:16px;padding-right:0}
+    .st .num{width:48px;height:48px;font-size:16px;margin-bottom:0;grid-row:span 2}
+    .st h4{margin:2px 0 4px}
+    .q h4{font-size:16px;gap:12px}
+    .final{padding:72px 0 80px}
+    .final img{width:76px;height:76px;border-radius:20px;margin-bottom:22px}
+    .final h2{font-size:32px}
+    footer .wrap{flex-direction:column;gap:8px;text-align:center}
+    .minibar{gap:14px;padding:6px 6px 6px 12px}
+  }
 </style>
 </head>
 <body>
@@ -296,7 +375,7 @@
 <section id="why">
   <div class="wrap">
     <div class="eyebrow">// Why it exists</div>
-    <h2>Asking about a slide shouldn't<br>take eight steps.</h2>
+    <h2>Asking about a slide shouldn't <br>take eight steps.</h2>
     <div class="compare">
       <div class="col">
         <h3>The usual way</h3>
@@ -316,7 +395,7 @@
         <h3>With Kairo</h3>
         <div class="count">2 steps · 0 tab switches</div>
         <ul class="steps">
-          <li><span class="n">1</span>Press <kbd style="margin:0 2px">Ctrl</kbd><kbd style="margin:0 2px">Alt</kbd><kbd style="margin:0 2px">K</kbd> on top of the slide</li>
+          <li><span class="n">1</span><span>Press <kbd style="margin:0 2px">Ctrl</kbd><kbd style="margin:0 2px">Alt</kbd><kbd style="margin:0 2px">K</kbd> on top of the slide</span></li>
           <li><span class="n">2</span>Type or say your question, and read the answer in place</li>
         </ul>
         <div style="margin-top:34px;padding:22px;border-radius:16px;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.1);font-size:15px;line-height:1.6;color:#C9D8F5">
