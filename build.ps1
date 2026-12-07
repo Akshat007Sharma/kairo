@@ -16,7 +16,7 @@ New-Item -ItemType Directory -Force "$here\dist" | Out-Null
 & "$here\.venv\Scripts\pyinstaller" --noconfirm --clean --windowed --name Kairo --icon "$here\kairo_logo_blue.ico" `
   --add-data "$here\config.json;." --add-data "$here\kairo_icon.png;." --add-data "$here\kairo_logo_blue.ico;." `
   --add-data "$here\guide\mac;guide\mac" `
-  --exclude-module piper --exclude-module onnxruntime --exclude-module piper_phonemize `
+  --collect-all winrt --exclude-module piper --exclude-module onnxruntime --exclude-module piper_phonemize `
   --distpath "$work\dist" --workpath "$work\build" --specpath "$work\build" "$here\kairo.py"
 Compress-Archive -Path "$work\dist\Kairo" -DestinationPath "$here\dist\Kairo-windows.zip" -Force
 

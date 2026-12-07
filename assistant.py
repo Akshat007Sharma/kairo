@@ -10,8 +10,11 @@ import httpx
 from groq import Groq
 
 from keystore import load_backup_key, load_key
+from capture import full_image
+from ocr import screen_text
 
 USAGE_LOG = Path(os.environ.get("APPDATA", ".")) / "Kairo" / "usage.log"   # token counts, one line per answer
+SCREEN_TEXT = "[Text read from the screen by OCR, row by row. Line numbers and wording are reliable; it can drop symbols like _ \" or indentation, so check those in the screenshot. ' | ' separates columns.]"
 NEED_SCREEN = "[[NEED_SCREEN]]"  # the model's way of saying "I have to look at the screen again"
 
 
@@ -27,7 +30,7 @@ class ChatSession:
         """Forget old screenshots (they are re-sent, and counted, with every request)."""
         for m in self.messages:
             if m["role"] == "user" and isinstance(m["content"], list):
-                m["content"] = m["content"][0]["text"]
+                m["content"] = m["content"][0]["text"].split("\n\n" + SCREEN_TEXT)[0]   # drop the OCR text too
 
     def to_send(self) -> list:
         """The messages actually sent: the instructions plus only the last few exchanges.
@@ -49,8 +52,13 @@ class ChatSession:
         if screenshot_b64:
             # Older screenshots are stale and cost ~2K tokens each, so keep only the newest.
             self.strip_images()
+            text = question
+            if self.config.get("read_screen_text", True):
+                found = screen_text(full_image(screenshot_b64))   # exact words, so code isn't misread
+                if found:
+                    text += "\n\n" + SCREEN_TEXT + "\n" + found
             content = [
-                {"type": "text", "text": question},
+                {"type": "text", "text": text},
                 {"type": "image_url",
                  "image_url": {"url": f"data:image/jpeg;base64,{screenshot_b64}"}},
             ]

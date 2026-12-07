@@ -5,6 +5,7 @@
   "capture_when": "ask",
   "skip_screenshot_for_replies": true,
   "max_image_width": 1600,
+  "read_screen_text": true,
   "max_answer_tokens": 1200,
   "history_exchanges": 4,
   "opacity": 0.78,
