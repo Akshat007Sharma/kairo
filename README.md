@@ -123,4 +123,4 @@ This makes `dist\Kairo-windows.zip` (a `Kairo` folder with `Kairo.exe`, about 40
 
 ## Licence
 
-MIT, see `LICENSE`.
+All rights reserved, © 2026 Akshat Sharma. You may download and use the Kairo app; you may not copy, modify, rebrand or redistribute the code or the app. See `LICENSE`.
