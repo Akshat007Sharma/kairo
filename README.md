@@ -55,7 +55,7 @@ From a terminal instead (shows errors live):
 
 ## The bar
 
-Dark navy glass with rounded corners, the same look as the promo video. The whole chat stays in the bar: each question ("You: ...") with its answer under it, newest at the bottom (scroll up for earlier ones; a new hotkey press starts a fresh chat). Three blue dots pulse while Kairo thinks, and the answer streams in with a blue block cursor. Key terms in **bold** are shown in light blue. Below is the question box ("Ask about your screen…", then "Ask a follow-up…"), the mic, the speaker and the round send button. It slides up and fades in when opened, and sinks away when you press Esc. Windows can't blur what is behind a Tkinter window, so the glass is see-through but not frosted.
+Dark navy glass with rounded corners, the same look as the promo video. The whole chat stays in the bar: each question ("You: ...") with its answer under it, newest at the bottom (scroll up for earlier ones; a new hotkey press starts a fresh chat). Three blue dots pulse while Kairo thinks, and the answer streams in with a blue block cursor. Key terms in **bold** are shown in light blue. Drag over the answer to select it (drag past the top or bottom edge and it scrolls along), double-click for a word, triple-click for a line, then Ctrl+C. Right-click the answer for Copy and Copy all. Below is the question box ("Ask about your screen…", then "Ask a follow-up…"), the mic, the speaker and the round send button. It slides up and fades in when opened, and sinks away when you press Esc. Windows can't blur what is behind a Tkinter window, so the glass is see-through but not frosted.
 
 ## Settings window
 

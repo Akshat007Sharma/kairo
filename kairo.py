@@ -60,6 +60,7 @@ BORDER = "#333845"        # white at 16% over the navy
 FIELD = "#242a38"         # white at 10% over the navy: the question box
 FG = "#eaf1ff"            # answer text
 QUESTION = "#9fb3d9"      # the "You: ..." line
+SELECT = "#2e4a80"        # background of selected answer text
 HIGHLIGHT = "#8fd0ff"     # bold key terms, the typing caret and the thinking dots
 ICON = "#b3bacb"          # mic / speaker (75% white)
 DIM = "#6c7690"           # icons that are off, small controls
@@ -191,7 +192,8 @@ class Overlay:
         self.answer_box.pack_propagate(False)
         self.answer = tk.Text(self.answer_box, bg=BG, fg=FG, font=FONT, wrap="word",
                               height=1, bd=0, padx=RADIUS - 4, pady=6, state="disabled",
-                              highlightthickness=0, spacing2=5, spacing3=0, cursor="arrow")
+                              highlightthickness=0, spacing2=5, spacing3=0, cursor="xterm",
+                              selectbackground=SELECT, selectforeground=FG, inactiveselectbackground=SELECT)
         self.answer.pack(fill="both", expand=True)
         self.line_px = tkfont.Font(font=FONT).metrics("linespace") + 5   # + spacing2
         self.md = MarkdownWriter(self.answer, size=FONT[1], bold_color=HIGHLIGHT)  # **bold**, bullets, ``` text diagrams
@@ -201,7 +203,7 @@ class Overlay:
         # A clickable link in the answer. It has its own background because see-through pixels can't be clicked.
         self.answer.tag_configure("link", foreground=HIGHLIGHT, background="#1a2742", underline=True)
         self.answer.tag_bind("link", "<Enter>", lambda e: self.answer.config(cursor="hand2"))
-        self.answer.tag_bind("link", "<Leave>", lambda e: self.answer.config(cursor="arrow"))
+        self.answer.tag_bind("link", "<Leave>", lambda e: self.answer.config(cursor="xterm"))
         self.answer.tag_bind("link", "<ButtonRelease-1>", lambda e: self.get_backup_key())
         # Scrolling. The answer's background is see-through, and see-through pixels don't receive the mouse,
         # so the wheel is caught on BOTH windows of the bar (anywhere over it) and smoothly scrolls the answer.
@@ -210,6 +212,24 @@ class Overlay:
         self.scroll_anim, self.scroll_pending = 0, 0.0
         for window in (self.root, self.back, self.answer):   # the answer itself too, to replace Tk's jumpy default
             window.bind("<MouseWheel>", self.on_wheel)
+        # Selecting and copying the answer. Its see-through background lets clicks fall through to the
+        # backing window, so a drag is handled the same way on both windows (see sel_press). Dragging past
+        # the top or bottom edge scrolls the answer so you can select more than fits.
+        self.selecting, self.sel_anchor, self.sel_scroll, self.sel_last = False, None, 0, (0, 0)
+        self.answer.bind("<ButtonPress-1>", self.sel_press)
+        self.answer.bind("<B1-Motion>", self.sel_motion)
+        self.answer.bind("<ButtonRelease-1>", self.sel_release)
+        for clicks, unit in (("<Double-Button-1>", "word"), ("<Triple-Button-1>", "line")):   # a word, a whole line
+            self.answer.bind(clicks, lambda e, u=unit: self.sel_word(e, u))
+            self.back.bind(clicks, lambda e, u=unit: self.sel_word(e, u) if self.in_answer(e) else None)
+        self.copy_menu = tk.Menu(self.root, tearoff=0, bg="#1a2234", fg=FG, activebackground=SEND,
+                                 activeforeground="#ffffff", disabledforeground=DIM, bd=1, relief="flat")
+        self.copy_menu.add_command(label="Copy", command=self.copy_selection)
+        self.copy_menu.add_command(label="Copy all", command=self.copy_all)
+        self.answer.bind("<Button-3>", self.copy_popup)
+        self.back.bind("<Button-3>", lambda e: self.copy_popup(e) if self.in_answer(e) else None)
+        self.root.bind("<Control-c>", self.on_copy_key)
+        self.root.bind("<Control-C>", self.on_copy_key)
         # A slim scroll bar on the right edge, shown only when the answer is longer than the box.
         self.thumb = tk.Canvas(self.answer_box, bg=BG, highlightthickness=0, bd=0, width=6)
         self.answer.config(yscrollcommand=self.update_thumb)
@@ -385,7 +405,7 @@ class Overlay:
         self.hint.place(x=PILL_H // 2 + 5, rely=0.5, anchor="w")   # a little right, so the blinking cursor stays visible
 
     def back_hover(self, event):
-        if self.in_pill(event):
+        if self.in_pill(event) or self.in_answer(event):
             self.back.config(cursor="xterm")
             return
         cursors = {"n": "sb_v_double_arrow", "s": "sb_v_double_arrow", "e": "sb_h_double_arrow",
@@ -394,6 +414,10 @@ class Overlay:
         self.back.config(cursor=cursors[self.back_edge(event)])
 
     def back_press(self, event):
+        if self.in_answer(event):   # between letters of the answer: start selecting text
+            self.back_mode = "select"
+            self.sel_press(event)
+            return
         if self.in_pill(event):   # a click on the question box (between letters): put the text cursor there
             self.back_mode = "pill"
             self.focus()
@@ -410,6 +434,9 @@ class Overlay:
             self.start_drag(event)   # empty space: drag the whole bar
 
     def back_drag(self, event):
+        if self.back_mode == "select":
+            self.sel_motion(event)
+            return
         if self.back_mode == "pill":
             return
         if self.back_mode:
@@ -418,12 +445,133 @@ class Overlay:
             self.do_drag(event)
 
     def back_release(self, event):
+        if getattr(self, "back_mode", "") == "select":
+            self.sel_release(event)
+            return
         if getattr(self, "back_mode", "") == "pill":
             return   # focus and cursor were already set on press
         self.save_layout()
         self.stack_back()
         if self.entry.cget("state") == "normal":
             self.focus()
+
+    # ---------- selecting and copying the answer ----------
+
+    def in_answer(self, event):
+        """Is the mouse over the answer text area (screen coordinates, so it works from either window)?"""
+        a = self.answer
+        if not self.answer_box.winfo_ismapped():
+            return False
+        x, y = event.x_root - a.winfo_rootx(), event.y_root - a.winfo_rooty()
+        return 0 <= x < a.winfo_width() and 0 <= y < a.winfo_height()
+
+    def answer_index(self, x_root, y_root):
+        """The character under a screen point. Points above or below the box count as its first or last line."""
+        a = self.answer
+        x = min(max(0, x_root - a.winfo_rootx()), a.winfo_width() - 1)
+        y = min(max(0, y_root - a.winfo_rooty()), a.winfo_height() - 1)
+        return a.index(f"@{x},{y}")
+
+    def sel_press(self, event):
+        a = self.answer
+        a.tag_raise("sel")                 # above code-block and bold colours, so a selection always shows
+        a.tag_remove("sel", "1.0", "end")
+        self.sel_anchor = self.answer_index(event.x_root, event.y_root)
+        self.selecting, self.sel_scroll = True, 0
+        self.sel_last = (event.x_root, event.y_root)
+        self.follow = False                # don't pull the text away while you are selecting
+        self.scroll_pending = 0.0
+        return "break"
+
+    def sel_word(self, event, unit):
+        a = self.answer
+        index = self.answer_index(event.x_root, event.y_root)
+        if unit == "word":
+            start, end = a.index(f"{index} wordstart"), a.index(f"{index} wordend")
+        else:
+            start, end = a.index(f"{index} linestart"), a.index(f"{index} lineend")
+        a.tag_raise("sel")
+        a.tag_remove("sel", "1.0", "end")
+        a.tag_add("sel", start, end)
+        self.sel_anchor, self.selecting = None, False
+        return "break"
+
+    def sel_motion(self, event):
+        if not self.selecting or self.sel_anchor is None:
+            return "break"
+        self.sel_last = (event.x_root, event.y_root)
+        self.sel_update()
+        # Past the top or bottom edge: scroll, faster the further away the mouse is.
+        a = self.answer
+        top, bottom = a.winfo_rooty(), a.winfo_rooty() + a.winfo_height()
+        if event.y_root < top:
+            self.sel_scroll = -min(40, 4 + (top - event.y_root) // 2)
+        elif event.y_root > bottom:
+            self.sel_scroll = min(40, 4 + (event.y_root - bottom) // 2)
+        else:
+            self.sel_scroll = 0
+        if self.sel_scroll and not getattr(self, "sel_scrolling", False):
+            self.sel_scrolling = True
+            self.sel_autoscroll()
+        return "break"
+
+    def sel_update(self):
+        a = self.answer
+        index = self.answer_index(*self.sel_last)
+        start, end = sorted((self.sel_anchor, index), key=lambda i: tuple(map(int, i.split("."))))
+        a.tag_remove("sel", "1.0", "end")
+        if start != end:
+            a.tag_add("sel", start, end)
+
+    def sel_autoscroll(self):
+        if not self.selecting or not self.sel_scroll:
+            self.sel_scrolling = False
+            return
+        self.answer.yview_scroll(int(self.sel_scroll), "pixels")
+        self.sel_update()
+        self.root.after(16, self.sel_autoscroll)
+
+    def sel_release(self, event):
+        self.selecting, self.sel_scroll = False, 0
+        self.follow = self.answer.yview()[1] >= 0.999
+        if self.entry.cget("state") == "normal":
+            self.focus()    # typing still goes to the question box; Ctrl+C copies the selected answer text
+        return "break"
+
+    def selected_text(self):
+        try:
+            return self.answer.get("sel.first", "sel.last").replace("\u2002", "")
+        except tk.TclError:
+            return ""
+
+    def to_clipboard(self, text):
+        if text:
+            self.root.clipboard_clear()
+            self.root.clipboard_append(text)
+
+    def copy_selection(self):
+        self.to_clipboard(self.selected_text())
+
+    def copy_all(self):
+        self.to_clipboard(self.answer.get("1.0", "end-1c").replace("\u2002", "").strip())
+
+    def on_copy_key(self, event):
+        if self.entry.selection_present():
+            return None              # the question box copied its own selection already
+        if self.selected_text():
+            self.copy_selection()
+            return "break"
+        return None
+
+    def copy_popup(self, event):
+        has_sel = bool(self.selected_text())
+        self.copy_menu.entryconfigure("Copy", state="normal" if has_sel else "disabled")
+        self.copy_menu.entryconfigure("Copy all", state="normal" if self.answer.get("1.0", "end-1c").strip() else "disabled")
+        try:
+            self.copy_menu.tk_popup(event.x_root, event.y_root)
+        finally:
+            self.copy_menu.grab_release()
+        return "break"
 
     def stack_back(self):
         """Keep the backing window directly under the words window, never above it."""
