@@ -10,6 +10,7 @@ import json
 import os
 import queue
 import re
+import sys
 import traceback
 import threading
 import time
@@ -172,8 +173,13 @@ class Overlay:
         # Top line: what you asked ("You: ...") or a short status, and small window controls on the right.
         header = tk.Frame(self.root, bg=BG)
         header.pack(side="top", fill="x", padx=(RADIUS - 4, 14), pady=(12, 0))
-        for kind, command in (("close", self.close), ("minimize", self.minimize), ("gear", self.open_settings)):  # packed right-to-left
-            IconButton(header, kind, command, BG, size=24, color=DIM, hover_color=FG, hover_bg=HOVER).pack(side="right", padx=1)
+        # Windows: settings, minimize, close on the right. Mac: close and minimize on the left (like every
+        # Mac window), settings stays on the right.
+        mac = sys.platform == "darwin"
+        for kind, command in (("close", self.close), ("minimize", self.minimize), ("gear", self.open_settings)):
+            side = "left" if mac and kind != "gear" else "right"   # left: packed left-to-right; right: right-to-left
+            IconButton(header, kind, command, BG, size=24, color=DIM, hover_color=FG, hover_bg=HOVER).pack(
+                side=side, padx=(0, 6) if side == "left" else 1)
         self.status = tk.Label(header, bg=BG, fg=QUESTION, font=QFONT, anchor="w")
         self.status.pack(side="left", fill="x", expand=True)
         # Drag the bar by its top line.
