@@ -183,11 +183,40 @@
   .reveal{opacity:0;transform:translateY(24px);transition:opacity .7s ease,transform .7s cubic-bezier(.2,.8,.2,1)}
   .reveal.in{opacity:1;transform:none}
   @media (prefers-reduced-motion: reduce){*{animation:none!important;transition:none!important}.reveal{opacity:1;transform:none}}
+
+  /* ---------- extra polish ---------- */
+  .hero > .wrap{position:relative;z-index:1}
+  .blob{position:absolute;border-radius:50%;filter:blur(70px);opacity:.55;pointer-events:none;z-index:0}
+  .blob.b1{width:520px;height:520px;background:#BFE0FF;top:-160px;right:-120px;animation:drift1 18s ease-in-out infinite}
+  .blob.b2{width:420px;height:420px;background:#D9E8FF;bottom:-180px;left:-120px;animation:drift2 22s ease-in-out infinite}
+  @keyframes drift1{0%,100%{transform:translate(0,0)}50%{transform:translate(-80px,60px)}}
+  @keyframes drift2{0%,100%{transform:translate(0,0)}50%{transform:translate(90px,-50px)}}
+  h1 em{background-size:200% auto;background-image:linear-gradient(90deg,#2F6FEB,#5BB3F5,#2F6FEB);animation:shine 6s linear infinite}
+  @keyframes shine{to{background-position:200% center}}
+  .caret{animation:blink 1s steps(1) infinite}
+  @keyframes blink{50%{opacity:0}}
+  .btn.primary{position:relative;overflow:hidden}
+  .btn.primary::after{content:"";position:absolute;top:0;bottom:0;left:-60%;width:40%;transform:skewX(-20deg);
+    background:linear-gradient(90deg,transparent,rgba(255,255,255,.35),transparent);transition:left .7s ease}
+  .btn.primary:hover::after{left:130%}
+  .wave i{transform-origin:center;animation:wave 1.3s ease-in-out infinite}
+  .wave i:nth-child(2n){animation-delay:-.3s} .wave i:nth-child(3n){animation-delay:-.6s} .wave i:nth-child(5n){animation-delay:-.9s}
+  @keyframes wave{0%,100%{transform:scaleY(.55)}50%{transform:scaleY(1)}}
+  .minibar{position:fixed;top:14px;left:50%;z-index:50;display:flex;align-items:center;gap:22px;padding:8px 8px 8px 16px;
+    border-radius:999px;background:rgba(255,255,255,.78);backdrop-filter:blur(14px);border:1px solid var(--line);
+    box-shadow:0 14px 40px rgba(18,45,110,.14);transform:translate(-50%,-90px);transition:transform .5s cubic-bezier(.2,.8,.2,1)}
+  .minibar.show{transform:translate(-50%,0)}
+  .minibar .brand{font-size:16px;gap:8px} .minibar .brand img{width:26px;height:26px}
+  .minibar .links{gap:22px;font-size:14px;white-space:nowrap}
+  @media (max-width:700px){.minibar .links a:not(.pill-btn){display:none}}
+  @media (prefers-reduced-motion: reduce){.minibar{transition:none}}
 </style>
 </head>
 <body>
+<div class="minibar" id="minibar"><a class="brand" href="#"><img src="logo.png" alt="">Kairo</a><div class="links"><a href="#why">How it works</a><a href="#features">Features</a><a href="#privacy">Privacy</a><a href="#faq">FAQ</a><a class="pill-btn" href="https://github.com/Akshat007Sharma/kairo/releases/latest">Download</a></div></div>
 
 <div class="hero">
+  <div class="blob b1"></div><div class="blob b2"></div>
   <div class="wrap">
     <nav>
       <a class="brand" href="#"><img src="logo.png" alt="">Kairo</a>
@@ -403,6 +432,41 @@
     window.addEventListener('scroll', check, { passive: true });
     window.addEventListener('resize', check);
     requestAnimationFrame(check);
+  })();
+</script>
+
+<script>
+  // Small floating header that slides in after you scroll past the top.
+  (function () {
+    const bar = document.getElementById('minibar');
+    const onScroll = () => bar.classList.toggle('show', window.scrollY > 520);
+    window.addEventListener('scroll', onScroll, { passive: true }); onScroll();
+  })();
+  // The hero bar types a question, then the answer streams in, like the real app (illustration).
+  (function () {
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const field = document.querySelector('.kbar .field'), ans = document.querySelector('.kbar .ans');
+    if (!field || !ans) return;
+    const question = field.textContent.trim();
+    const answer = ans.innerHTML.replace(/<span class="caret"><\/span>/, '');
+    const parts = answer.split(/(<b>.*?<\/b>)/).filter(Boolean);
+    const caret = '<span class="caret"></span>';
+    const sleep = ms => new Promise(r => setTimeout(r, ms));
+    async function loop() {
+      while (true) {
+        ans.innerHTML = caret; field.textContent = '';
+        await sleep(700);
+        for (const ch of question) { field.textContent += ch; await sleep(45); }
+        await sleep(450); field.textContent = '';
+        let shown = '';
+        for (const part of parts) {
+          if (part.startsWith('<b>')) { shown += part; ans.innerHTML = shown + caret; await sleep(60); continue; }
+          for (const w of part.split(/(\s+)/)) { shown += w; ans.innerHTML = shown + caret; if (w.trim()) await sleep(55); }
+        }
+        await sleep(5000);
+      }
+    }
+    loop();
   })();
 </script>
 </body>
