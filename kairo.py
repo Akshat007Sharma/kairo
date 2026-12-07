@@ -25,7 +25,7 @@ from PIL import Image, ImageDraw, ImageTk
 
 from hotkey import listen
 from markdown_view import MarkdownWriter
-from voice import Recorder, Speaker, speech_text, split_sentences, transcribe
+from voice import Recorder, Speaker, speech_chunks, speech_text, transcribe
 from keystore import KEY_FILE, delete_key, key_source, load_backup_key, load_key
 import webbrowser
 from tkinter import messagebox
@@ -920,9 +920,7 @@ class Overlay:
         complete, instead of waiting for the whole answer."""
         if not self.speak_on:
             return
-        sentences = split_sentences(speech_text(text))
-        if not final:
-            sentences = sentences[:-1]   # the last one may still be growing
+        sentences = speech_chunks(speech_text(text), final)   # a short first piece, then sentences
         if self.voice_fed is None:
             if not sentences and not final:
                 return

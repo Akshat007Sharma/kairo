@@ -71,6 +71,37 @@ def speech_text(markdown: str) -> str:
     return re.sub(r"\s+", " ", text).strip()
 
 
+def speech_chunks(text: str, final: bool) -> list:
+    """Pieces of a (possibly still growing) answer that are ready to be read aloud.
+
+    The first piece is kept short (up to the first comma or full stop in the first 9 words, else
+    9 words), because making audio takes about a second per piece: a short first piece means the
+    voice starts almost as soon as the words appear. The rest is cut into sentences. While the answer
+    is still arriving (final=False), anything that may still grow is held back. The cuts never
+    change as more text arrives, so pieces already spoken stay valid.
+    """
+    words = text.split()
+    if not words:
+        return []
+    cut = None
+    for i, w in enumerate(words[:9]):
+        if i >= 2 and w[-1] in ".!?,;:" and (final or i < len(words) - 1):
+            cut = i + 1
+            break
+    if cut is None:
+        if len(words) > 9:
+            cut = 9
+        elif final:
+            cut = len(words)
+        else:
+            return []          # too early to tell where the first piece ends
+    chunks = [" ".join(words[:cut])]
+    rest = split_sentences(" ".join(words[cut:]))
+    if not final:
+        rest = rest[:-1]       # the last sentence may still be growing
+    return chunks + rest
+
+
 class WindowsSpeaker:
     """Reads text aloud with the voice that comes with Windows. No install, no limits, works offline."""
     SCRIPT = ("[Console]::InputEncoding = [Text.Encoding]::UTF8; Add-Type -AssemblyName System.Speech; "
