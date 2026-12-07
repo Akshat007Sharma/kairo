@@ -25,7 +25,7 @@ from PIL import Image, ImageDraw, ImageTk
 
 from hotkey import listen
 from markdown_view import MarkdownWriter
-from voice import Recorder, Speaker, speech_text, transcribe
+from voice import Recorder, Speaker, speech_text, split_sentences, transcribe
 from keystore import KEY_FILE, delete_key, key_source, load_key
 from tkinter import messagebox
 from screen_check import fingerprint, mentions_screen, needs_screenshot, screen_changed
@@ -126,6 +126,7 @@ class Overlay:
         self.thinking, self.think_i = False, 0
         self.minimized = False  # hidden but the chat is kept
         self.final = False      # True once the whole answer has arrived
+        self.voice_fed = None   # sentences of the current answer already sent to the voice (None = not speaking)
         self.setup = None            # the first-run key window, while it is open
         self.settings = None         # the settings window, while it is open
         self.previous_window = None  # the app you were in, so Esc can give focus back
@@ -752,6 +753,7 @@ class Overlay:
             screenshot = session.screenshot_b64 if len(session.messages) == 1 else ""
         self.entry.delete(0, "end")
         self.show_caret(False)
+        self.voice_fed = None
         self.entry.config(state="disabled")
         self.thinking, self.think_i, self.think_q = True, 0, question
         self.show_question(question)
@@ -837,7 +839,10 @@ class Overlay:
                     self.final = True
                     self.type_answer(answer)
                     if self.speak_on and not answer.startswith("Error:"):
-                        self.speaker.speak(speech_text(answer))
+                        self.speak_partial(answer, final=True)
+                    elif self.voice_fed is not None:
+                        self.speaker.stop()
+                    self.voice_fed = None
                     note = "Backup model \u00b7 " if getattr(session, "used_backup", False) else ""
                     if getattr(session, "text_only_last", False):
                         note += "No new screenshot \u00b7 "
@@ -847,7 +852,27 @@ class Overlay:
                     self.entry.focus_force()
         if latest_partial and latest_partial[0] is self.session and latest_partial[1]:
             self.type_answer(latest_partial[1])
+            self.speak_partial(latest_partial[1])
         self.root.after(15, self.poll_events)
+
+    def speak_partial(self, text, final=False):
+        """Read the answer aloud while it is still arriving: each sentence is spoken as soon as it is
+        complete, instead of waiting for the whole answer."""
+        if not self.speak_on:
+            return
+        sentences = split_sentences(speech_text(text))
+        if not final:
+            sentences = sentences[:-1]   # the last one may still be growing
+        if self.voice_fed is None:
+            if not sentences and not final:
+                return
+            self.speaker.start_stream()
+            self.voice_fed = 0
+        for sentence in sentences[self.voice_fed:]:
+            self.speaker.feed(sentence)
+        self.voice_fed = max(self.voice_fed, len(sentences))
+        if final:
+            self.speaker.end_stream()
 
     # ---------- answer text (typewriter effect) ----------
 

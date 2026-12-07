@@ -137,35 +137,52 @@ class Speaker:
         self.play_lock = threading.Lock()  # only one sentence plays at a time
 
     def speak(self, text: str):
-        self.stop()
+        """Read a finished text aloud."""
         if not text:
+            self.stop()
             return
+        self.start_stream()
+        for sentence in split_sentences(text):
+            self.feed(sentence)
+        self.end_stream()
+
+    # Streaming: start talking while the answer is still arriving.
+    #   start_stream() once, feed(sentence) for each finished sentence, end_stream() when the answer is complete.
+    def start_stream(self):
+        self.stop()
         with self.lock:
             gen = self.generation
-        threading.Thread(target=self._run, args=(text, gen), daemon=True).start()
+        self.sentences = queue.Queue()
+        threading.Thread(target=self._run, args=(self.sentences, gen), daemon=True).start()
+
+    def feed(self, sentence: str):
+        if sentence.strip():
+            self.sentences.put(sentence.strip())
+
+    def end_stream(self):
+        self.sentences.put(None)
 
     def stop(self):
         with self.lock:
             self.generation += 1
+        if getattr(self, "sentences", None) is not None:
+            self.sentences.put(None)   # lets the old sound-making thread finish instead of waiting forever
         self.fallback.stop()  # the playing loop notices the new generation and closes its own sound
 
     def _alive(self, gen):
         return gen == self.generation
 
-    def _run(self, text, gen):
-        sentences = split_sentences(text)
+    def _run(self, sentences, gen):
         files = queue.Queue()
         threading.Thread(target=self._synthesize, args=(sentences, gen, files), daemon=True).start()
-        first = True
         while True:
             item = files.get()
             if item is None:
                 return
-            if item == "FAIL":
-                if first and self._alive(gen):  # online voice unavailable: use the Windows one
-                    self.fallback.speak(text)
+            if isinstance(item, tuple):   # ("FAIL", rest): online voice unavailable, the Windows voice reads the rest
+                if self._alive(gen) and item[1]:
+                    self.fallback.speak(item[1])
                 return
-            first = False
             if self._alive(gen):
                 self._play(item, gen)
             try:
@@ -180,29 +197,31 @@ class Speaker:
         return self.local
 
     def _synthesize(self, sentences, gen, files):
+        """Turn each sentence into a sound file as soon as it arrives (the next one is made while one plays)."""
         use_local = bool(self.local_path and self.local_path.exists())
         if not use_local:
             import edge_tts
-        try:
-            for sentence in sentences:
-                if not self._alive(gen):
-                    break
-                fd, path = tempfile.mkstemp(suffix=".wav" if use_local else ".mp3", prefix="kairo_")
-                os.close(fd)
-                try:
-                    if use_local:
-                        with wave.open(path, "wb") as w:
-                            self._local_voice().synthesize_wav(sentence, w)
-                    else:
-                        asyncio.run(edge_tts.Communicate(sentence, self.voice, rate=self.rate).save(path))
-                except Exception:
-                    os.remove(path)
-                    raise
-                files.put(path)
-        except Exception:
-            files.put("FAIL")
-            return
-        files.put(None)
+        while True:
+            sentence = sentences.get()
+            if sentence is None or not self._alive(gen):
+                files.put(None)
+                return
+            fd, path = tempfile.mkstemp(suffix=".wav" if use_local else ".mp3", prefix="kairo_")
+            os.close(fd)
+            try:
+                if use_local:
+                    with wave.open(path, "wb") as w:
+                        self._local_voice().synthesize_wav(sentence, w)
+                else:
+                    asyncio.run(edge_tts.Communicate(sentence, self.voice, rate=self.rate).save(path))
+            except Exception:
+                os.remove(path)
+                rest = [sentence]
+                while (more := sentences.get()) is not None:   # wait for the rest of the answer
+                    rest.append(more)
+                files.put(("FAIL", " ".join(rest)))
+                return
+            files.put(path)
 
     def _play(self, path, gen):
         import time
