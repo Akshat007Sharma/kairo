@@ -932,6 +932,8 @@ class Overlay:
         self.voice_fed = None
         self.entry.config(state="disabled")
         self.thinking, self.think_i, self.think_q = True, 0, question
+        # The top line describes THIS question (it used to keep the last answer's note until the new one finished).
+        self.status.config(text=self.look_text if screenshot or not text_only else "Same screen as before, no new screenshot")
         self.start_exchange(question)   # earlier questions and answers stay above
         self.update_hint()
         self.think_tick()

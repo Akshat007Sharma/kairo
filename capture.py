@@ -18,5 +18,7 @@ def grab_screen_as_base64(max_width: int) -> str:
         img = img.resize((max_width, new_height), Image.LANCZOS)
 
     buf = io.BytesIO()
-    img.save(buf, format="JPEG", quality=85)
+    # Full colour detail (no chroma subsampling) and high quality: small coloured text, like code with
+    # syntax highlighting, stays sharp enough to read. Costs a bigger upload, not more tokens.
+    img.save(buf, format="JPEG", quality=92, subsampling=0)
     return base64.b64encode(buf.getvalue()).decode("ascii")
