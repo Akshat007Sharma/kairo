@@ -14,6 +14,7 @@ import traceback
 import threading
 import time
 import tkinter as tk
+import tkinter.font as tkfont
 from pathlib import Path
 
 from assistant import ChatSession
@@ -39,20 +40,39 @@ ctypes.windll.shcore.SetProcessDpiAwareness(2)
 user32 = ctypes.windll.user32
 
 LAYOUT_FILE = KEY_FILE.parent / "window.json"   # remembers where you put the bar and how big it is
-MIN_W, MIN_H = 360, 110
-PILL_W, PILL_H = 420, 36   # size of the rounded question box
+MIN_W, MIN_H = 420, 118
+DEFAULT_W = 1100           # first-run width (you can drag the edges; it is remembered)
+RADIUS = 26                # corner roundness of the bar
+PILL_H = 48                # height of the rounded question box
 
-FG, DIM, ACCENT = "#ececec", "#9a9a9f", "#3c3c42"
+# Colours (the "midnight glass" look from the promo video).
 # The bar is two windows stacked exactly on top of each other, so background and words fade separately:
-#   - a plain dark "backing" window behind (its see-through level = the Background slider)
+#   - a dark navy "backing" window behind (its see-through level = the Background slider).
+#     It draws the rounded bar, its thin light border and the question box.
 #   - the window with the words in front. Every pixel of colour KEY in it is made fully
-#     transparent by Windows, so only words, icons and chips are drawn (its level = the Words slider).
+#     transparent by Windows, so only words, icons and dots are drawn (its level = the Words slider).
 # KEY is one step away from the backing colour, so the soft edges of letters blend into it cleanly.
-BACK_BG = "#2a2a2e"
-BG = KEY = "#2a2a2f"
-FIELD = "#3b3b42"     # the question box, so it stays visible and clickable
-FONT = ("Segoe UI Variable Text Semibold", 12)   # the Windows 11 UI font; semibold stays readable on a see-through bar
-SMALL = ("Segoe UI Variable Text Semibold", 9)
+BACK_BG = "#0c1222"       # rgba(12,18,34)
+BG = KEY = "#0c1223"
+CORNER_KEY = "#ff00fe"    # the backing window's own see-through colour (outside the rounded corners)
+BORDER = "#333845"        # white at 16% over the navy
+FIELD = "#242a38"         # white at 10% over the navy: the question box
+FG = "#eaf1ff"            # answer text
+QUESTION = "#9fb3d9"      # the "You: ..." line
+HIGHLIGHT = "#8fd0ff"     # bold key terms, the typing caret and the thinking dots
+ICON = "#b3bacb"          # mic / speaker (75% white)
+DIM = "#6c7690"           # icons that are off, small controls
+HINT = "#7d8392"          # placeholder text in the question box (45% white)
+HOVER = "#1f2840"         # round highlight behind an icon under the mouse
+SEND = "#3b7bf0"
+FONT = ("Segoe UI Variable Text", 13)
+QFONT = ("Segoe UI Variable Text Semibold", 10)
+
+
+def _mix(a, b, t):
+    a = [int(a[i:i + 2], 16) for i in (1, 3, 5)]
+    b = [int(b[i:i + 2], 16) for i in (1, 3, 5)]
+    return "#%02x%02x%02x" % tuple(round(a[i] + (b[i] - a[i]) * t) for i in range(3))
 
 
 def rate_limit_message(e) -> str:
@@ -86,7 +106,7 @@ class Overlay:
         self.speak_on = False  # read answers aloud (off until you switch it on)
         self.recording = False
         self.recorder, self.speaker = Recorder(), Speaker(CONFIG.get("tts_voice", "en-US-AvaNeural"), CONFIG.get("tts_rate", "+0%"), CONFIG.get("tts_local_voice", ""))
-        self.width, self.user_height = 800, None   # user_height stays None until you resize by hand
+        self.width, self.user_height = DEFAULT_W, None   # user_height stays None until you resize by hand
         self.left, self.bottom = None, None        # None = default spot (bottom centre)
         try:
             saved = json.loads(LAYOUT_FILE.read_text(encoding="utf-8"))
@@ -118,75 +138,85 @@ class Overlay:
         CONFIG.setdefault("text_opacity", 1.0)
         self.vis = 0.0   # 0 = hidden, 1 = fully shown (multiplied with both sliders)
 
-        # The dark backing window. Clicks that fall through the front window land here.
+        # The navy backing window. Clicks that fall through the front window land here.
         self.back = tk.Toplevel(self.root)
         self.back.overrideredirect(True)
         self.back.attributes("-topmost", True)
-        self.back.configure(bg=BACK_BG)
+        self.back.attributes("-transparentcolor", CORNER_KEY)  # the area outside the rounded corners
+        self.back.configure(bg=CORNER_KEY)
         self.back.withdraw()
-        self.back_canvas = tk.Canvas(self.back, bg=BACK_BG, highlightthickness=0, bd=0, width=1, height=1)
+        self.back_canvas = tk.Canvas(self.back, bg=CORNER_KEY, highlightthickness=0, bd=0, width=1, height=1)
         self.back_canvas.pack(fill="both", expand=True)
-        big = Image.new("RGB", (PILL_W * 4, PILL_H * 4), BACK_BG)
-        ImageDraw.Draw(big).rounded_rectangle((0, 0, PILL_W * 4 - 1, PILL_H * 4 - 1), radius=PILL_H * 2, fill=FIELD)
-        self.pill_photo = ImageTk.PhotoImage(big.resize((PILL_W, PILL_H), Image.LANCZOS))
-        self.pill_item = self.back_canvas.create_image(0, 0, image=self.pill_photo, anchor="nw")
+        self.back_item = self.back_canvas.create_image(0, 0, anchor="nw")
+        self.back_drawn = None              # (width, height, pill box) of the picture now on the backing window
+        self.pill_box = (0, 0, 0, 0)        # where the question box is: x, y, width, height
         self.back.bind("<Motion>", self.back_hover)
         self.back.bind("<ButtonPress-1>", self.back_press)
         self.back.bind("<B1-Motion>", self.back_drag)
         self.back.bind("<ButtonRelease-1>", self.back_release)
 
-        # Header: "Kairo" on the left, a chip with the current question / hint on the right.
+        # Top line: what you asked ("You: ...") or a short status, and small window controls on the right.
         header = tk.Frame(self.root, bg=BG)
-        header.pack(side="top", fill="x", padx=14, pady=(10, 0))
-        self.dot = tk.Label(header, text="●", bg=BG, fg=FG, font=SMALL)   # pulses while thinking
-        self.dot.pack(side="left")
-        title = tk.Label(header, text=" Kairo", bg=BG, fg=FG, font=("Segoe UI Variable Text Semibold", 10))
-        title.pack(side="left")
+        header.pack(side="top", fill="x", padx=(RADIUS - 4, 14), pady=(12, 0))
         for kind, command in (("close", self.close), ("minimize", self.minimize), ("gear", self.open_settings)):  # packed right-to-left
-            IconButton(header, kind, command, BG, size=26).pack(side="right", padx=1)
-        self.status = tk.Label(header, bg=ACCENT, fg=FG, font=SMALL, padx=10, pady=2)
-        self.status.pack(side="right")
-        # Drag the bar by its header.
-        for widget in (header, title, self.dot):
+            IconButton(header, kind, command, BG, size=24, color=DIM, hover_color=FG, hover_bg=HOVER).pack(side="right", padx=1)
+        self.status = tk.Label(header, bg=BG, fg=QUESTION, font=QFONT, anchor="w")
+        self.status.pack(side="left", fill="x", expand=True)
+        # Drag the bar by its top line.
+        for widget in (header, self.status):
             widget.config(cursor="fleur")
             widget.bind("<ButtonPress-1>", self.start_drag)
             widget.bind("<B1-Motion>", self.do_drag)
             widget.bind("<ButtonRelease-1>", lambda e: self.save_layout())
 
-        # Answer area (hidden until there is something to show).
-        self.answer = tk.Text(self.root, bg=BG, fg=FG, font=FONT, wrap="word",
-                              height=1, bd=0, padx=14, pady=8, state="disabled",
-                              highlightthickness=0, spacing2=3, spacing3=0)
-        self.md = MarkdownWriter(self.answer)  # renders **bold**, bullets and ``` text diagrams
+        # Three pulsing dots while waiting for the answer.
+        self.dots = tk.Canvas(self.root, bg=BG, highlightthickness=0, bd=0, height=26)
+
+        # Answer area (hidden until there is something to show). It sits in a frame whose height is set
+        # in pixels, because a Text widget's own height only counts whole lines of the font.
+        self.answer_box = tk.Frame(self.root, bg=BG, height=1)
+        self.answer_box.pack_propagate(False)
+        self.answer = tk.Text(self.answer_box, bg=BG, fg=FG, font=FONT, wrap="word",
+                              height=1, bd=0, padx=RADIUS - 4, pady=6, state="disabled",
+                              highlightthickness=0, spacing2=5, spacing3=0, cursor="arrow")
+        self.answer.pack(fill="both", expand=True)
+        self.line_px = tkfont.Font(font=FONT).metrics("linespace") + 5   # + spacing2
+        self.md = MarkdownWriter(self.answer, size=FONT[1], bold_color=HIGHLIGHT)  # **bold**, bullets, ``` text diagrams
+        self.answer.tag_configure("caret", background=HIGHLIGHT)   # the block cursor while the answer streams in
         # Shift + mouse wheel scrolls wide diagrams sideways.
         self.answer.bind("<Shift-MouseWheel>",
                          lambda e: self.answer.xview_scroll(-1 if e.delta > 0 else 1, "units"))
 
-        # Input row at the bottom: mic + speaker on the left, question box in the middle, send on the right.
+        # Input row at the bottom: the question box, then mic, speaker and the round send button.
         row = tk.Frame(self.root, bg=BG)
-        row.pack(side="bottom", fill="x", padx=12, pady=(2, 10))
-        # Resize by dragging the little corner handle.
-        grip = tk.Label(row, text="◢", bg=BG, fg=DIM, font=("Segoe UI", 9), cursor="size_nw_se")
-        grip.pack(side="right", anchor="s")
-        self.make_resize_zone(grip, "se")
-        send = IconButton(row, "send", lambda: self.on_submit(), BG, size=30, disc="#5b8def")
-        send.pack(side="right", padx=(8, 0))
-        self.mic_btn = IconButton(row, "mic", lambda: self.toggle_mic(), BG, size=30)
-        self.mic_btn.pack(side="left", padx=(0, 2))
-        self.spk_btn = IconButton(row, "speaker_off", lambda: self.toggle_speaker(), BG, size=30)
-        self.spk_btn.pack(side="left")
+        row.pack(side="bottom", fill="x", padx=(16, 14), pady=(4, 14))
+        send = IconButton(row, "send", lambda: self.on_submit(), BG, size=42, disc=SEND)
+        send.pack(side="right", padx=(6, 0))
+        self.spk_btn = IconButton(row, "speaker_off", lambda: self.toggle_speaker(), BG, size=34, hover_color=FG, hover_bg=HOVER)
+        self.spk_btn.pack(side="right", padx=(2, 0))
+        self.mic_btn = IconButton(row, "mic", lambda: self.toggle_mic(), BG, size=34, hover_color=FG, hover_bg=HOVER)
+        self.mic_btn.pack(side="right", padx=(10, 0))
         self.update_voice_buttons()
-        # The question box: a rounded pill of fixed width. Its grey shape is drawn on the backing
+        # The question box: a rounded pill that fills the row. Its grey shape is drawn on the backing
         # window (so its edges blend smoothly); this transparent frame only holds the text field.
-        self.pill = tk.Frame(row, width=PILL_W, height=PILL_H, bg=BG)
-        self.pill.pack(side="left", expand=True)   # centred between the voice icons (left) and send (right)
+        self.pill = tk.Frame(row, height=PILL_H, bg=BG)
+        self.pill.pack(side="left", fill="x", expand=True)
         self.pill.pack_propagate(False)
         self.entry = tk.Entry(self.pill, bg=BG, fg=FG, insertbackground=FG, font=FONT,
                               bd=0, relief="flat", highlightthickness=0,
                               # keep the same colours when disabled (while waiting for an answer)
-                              disabledbackground=BG, disabledforeground=DIM,
-                              readonlybackground=BG, selectbackground="#555a70", selectforeground=FG)
+                              disabledbackground=BG, disabledforeground=HINT,
+                              readonlybackground=BG, selectbackground="#2e4a80", selectforeground=FG)
         self.entry.pack(fill="x", expand=True, padx=PILL_H // 2)
+        # Grey hint text inside the empty box ("Ask about your screen…"). Tk entries have no placeholder of their own.
+        self.hint = tk.Label(self.pill, bg=BG, fg=HINT, font=FONT, cursor="xterm")
+        self.hint.bind("<ButtonPress-1>", lambda e: self.focus())
+        self.entry.bind("<Key>", lambda e: self.root.after_idle(self.update_hint))
+        # Redraw the backing picture whenever the question box really moves or resizes,
+        # and re-fit the answer once Tk knows its real width (line wrapping depends on it).
+        for widget in (self.pill, row):   # the row moves down when an answer makes the bar taller
+            widget.bind("<Configure>", lambda e: self.root.after_idle(self.sync_pill))
+        self.answer.bind("<Configure>", lambda e: self.root.after_idle(self.fit_answer))
 
         # Invisible strips along every edge and corner, like a normal window frame.
         cursors = {"n": "sb_v_double_arrow", "s": "sb_v_double_arrow",
@@ -275,18 +305,49 @@ class Overlay:
         return edge
 
     def in_pill(self, event):
-        x, y = self.back_canvas.coords(self.pill_item)
-        return x <= event.x <= x + PILL_W and y <= event.y <= y + PILL_H
+        x, y, w, h = self.pill_box
+        return x <= event.x <= x + w and y <= event.y <= y + h
 
     def sync_pill(self):
-        """Move the grey pill on the backing window to sit exactly under the text field."""
+        """Redraw the backing window (rounded bar + question box) if the size or layout changed."""
         self.root.update_idletasks()
         x = y = 0
         widget = self.pill
         while widget is not self.root:   # add up positions inside each parent (window position doesn't matter)
             x, y = x + widget.winfo_x(), y + widget.winfo_y()
             widget = widget.master
-        self.back_canvas.coords(self.pill_item, x, y)
+        self.pill_box = (x, y, self.pill.winfo_width(), self.pill.winfo_height())
+        self.render_back(self.root.winfo_width(), self.root.winfo_height())
+
+    def render_back(self, w, h):
+        """Draw the navy rounded bar with its thin light border, and the grey question box, as one picture.
+
+        The bar's outline is drawn without smoothing on purpose: anything outside it becomes fully
+        see-through (CORNER_KEY), and a smoothed edge would leave a pink fringe. The question box sits
+        on the navy, so it is drawn 4x bigger and shrunk for soft edges.
+        """
+        if w < 2 or h < 2 or self.back_drawn == (w, h, self.pill_box):
+            return
+        self.back_drawn = (w, h, self.pill_box)
+        img = Image.new("RGB", (w, h), CORNER_KEY)
+        ImageDraw.Draw(img).rounded_rectangle((0, 0, w - 1, h - 1), radius=RADIUS, fill=BACK_BG, outline=BORDER, width=2)
+        px, py, pw, ph = self.pill_box
+        if pw > 4 and ph > 4:
+            big = Image.new("RGB", (pw * 4, ph * 4), BACK_BG)
+            ImageDraw.Draw(big).rounded_rectangle((0, 0, pw * 4 - 1, ph * 4 - 1), radius=ph * 2, fill=FIELD)
+            img.paste(big.resize((pw, ph), Image.LANCZOS), (px, py))
+        self.back_image = img
+        self.back_photo = ImageTk.PhotoImage(img)
+        self.back_canvas.itemconfig(self.back_item, image=self.back_photo)
+
+    def update_hint(self):
+        """Show the grey hint in the question box only while it is empty."""
+        if self.entry.get() or self.thinking:
+            self.hint.place_forget()
+            return
+        first = self.session is None or len(self.session.messages) <= 1
+        self.hint.config(text="Ask about your screen\u2026" if first else "Ask a follow-up\u2026")
+        self.hint.place(x=PILL_H // 2, rely=0.5, anchor="w")
 
     def back_hover(self, event):
         if self.in_pill(event):
@@ -379,13 +440,13 @@ class Overlay:
         # Nothing is sent yet: a screenshot only goes out together with a question.
         self.session = ChatSession(CONFIG, screenshot)
 
-        self.thinking = False
-        self.dot.config(fg=FG)
+        self.stop_thinking()
         self.set_answer("")
         self.entry.config(state="normal")
         self.entry.delete(0, "end")
-        verb = "Captured" if CONFIG["capture_when"] == "hotkey" else "Ready"
-        self.status.config(text=f"{verb}: " + (title[:45] or "screen"))
+        self.update_hint()
+        verb = "Captured" if CONFIG["capture_when"] == "hotkey" else "Looking at"
+        self.status.config(text=f"{verb}: " + (title[:70] or "your screen"))
         if was_visible:
             self.set_alpha(1.0)
             self.y_offset = 0
@@ -439,9 +500,13 @@ class Overlay:
                 done()
         tick()
 
+    def slide_distance(self):
+        return round(60 * self.root.winfo_screenheight() / 1080)   # 60 px on a 1080p screen
+
     def fade_in(self):
-        """Fade in while sliding up a few pixels."""
-        self.y_offset = 14
+        """Fade in while sliding up (keys work straight away; the animation is only for the eye)."""
+        rise = self.slide_distance()
+        self.y_offset = rise
         self.set_alpha(0.0)
         self.back.deiconify()
         self.root.deiconify()
@@ -450,17 +515,18 @@ class Overlay:
         self.focus()
         def step(t):
             ease = 1 - (1 - t) ** 3  # starts fast, settles gently
-            self.set_alpha(ease)
-            self.y_offset = round(14 * (1 - ease))
+            self.set_alpha(min(1.0, t * 2.2))   # fully visible a bit before the slide settles
+            self.y_offset = round(rise * (1 - ease))
             self.place_window()
-        self.animate(170, step)
+        self.animate(500, step)
 
     def fade_out(self):
-        start = self.vis
+        """Fade out while sinking down."""
+        start, drop = self.vis, self.slide_distance() // 2
 
         def step(t):
             self.set_alpha(start * (1 - t))
-            self.y_offset = round(10 * t)
+            self.y_offset = round(drop * t * t)
             self.place_window()
 
         def done():
@@ -469,13 +535,13 @@ class Overlay:
             self.y_offset = 0
             if self.previous_window:
                 user32.SetForegroundWindow(self.previous_window)  # back to your slides
-        self.animate(130, step, done)
+        self.animate(220, step, done)
 
     # ---------- voice ----------
 
     def update_voice_buttons(self):
-        self.spk_btn.configure_icon("speaker" if self.speak_on else "speaker_off", FG if self.speak_on else DIM)
-        self.mic_btn.configure_icon(color="#ff5f5f" if self.recording else DIM)
+        self.spk_btn.configure_icon("speaker" if self.speak_on else "speaker_off", ICON if self.speak_on else DIM)
+        self.mic_btn.configure_icon(color="#ff6b7a" if self.recording else ICON)
 
     def stop_voice(self):
         """Cancel any recording and stop speaking."""
@@ -525,23 +591,31 @@ class Overlay:
         self.events.put(("transcript", session, text))
 
     def think_tick(self):
-        """While waiting for an answer: animated dots in the chip and a pulsing dot in the header."""
+        """While waiting for an answer: three dots light up one after another."""
         if not self.thinking:
             return
-        n = self.think_i % 4
-        self.status.config(text="Thinking" + "." * n + "\u2007" * (3 - n) + "  " + self.think_q[:40])
-        self.dot.config(fg=FG if self.think_i % 2 == 0 else DIM)
+        if not self.dots.winfo_ismapped():
+            self.dots.pack(side="top", fill="x", before=self.answer_box if self.answer_box.winfo_ismapped() else None)
+            self.place_window()
+        lit = self.think_i % 3
+        self.dots.delete("all")
+        for i in range(3):
+            x, r = RADIUS - 4 + 6 + i * 22, 6
+            color = HIGHLIGHT if i <= lit else _mix(HIGHLIGHT, BACK_BG, 0.7)
+            self.dots.create_oval(x - r, 13 - r, x + r, 13 + r, fill=color, outline="")
         self.think_i += 1
-        self.root.after(350, self.think_tick)
+        self.root.after(150, self.think_tick)
 
     def stop_thinking(self):
         self.thinking = False
-        self.dot.config(fg=FG)
+        if self.dots.winfo_ismapped():
+            self.dots.pack_forget()
+            self.place_window()
 
     def round_corners(self):
-        """Ask Windows 11 for smooth rounded corners on the backing window. Needs the real top-level handle."""
+        """Stop Windows 11 from adding its own corners/border to the backing window. Needs the real top-level handle."""
         hwnd = user32.GetParent(self.back.winfo_id())
-        corner = ctypes.c_int(2)  # DWMWCP_ROUND
+        corner = ctypes.c_int(1)  # DWMWCP_DONOTROUND: the bar draws its own, rounder corners
         ctypes.windll.dwmapi.DwmSetWindowAttribute(hwnd, 33, ctypes.byref(corner), ctypes.sizeof(corner))
         ex = user32.GetWindowLongW(hwnd, -20)
         user32.SetWindowLongW(hwnd, -20, ex | 0x08000000)   # WS_EX_NOACTIVATE: clicking it never steals focus
@@ -562,7 +636,7 @@ class Overlay:
         height = self.user_height or self.root.winfo_reqheight()
         height = max(MIN_H, min(height, work.bottom - work.top))
         left = self.left if self.left is not None else (work.left + work.right - width) // 2
-        bottom = self.bottom if self.bottom is not None else work.bottom - 16
+        bottom = self.bottom if self.bottom is not None else work.bottom - 28
         # keep it fully on screen
         left = max(work.left, min(left, work.right - width))
         bottom = max(work.top + height, min(bottom, work.bottom))
@@ -663,6 +737,9 @@ class Overlay:
         self.entry.delete(0, "end")
         self.entry.config(state="disabled")
         self.thinking, self.think_i, self.think_q = True, 0, question
+        self.show_question(question)
+        self.set_answer("")
+        self.update_hint()
         self.think_tick()
         threading.Thread(target=self.ask_in_background, args=(session, question, screenshot, text_only, retry_shot),
                          daemon=True).start()
@@ -718,7 +795,6 @@ class Overlay:
                 latest_partial = (session, text)  # only draw the newest, skip the stale ones
                 if session is self.session and self.thinking:
                     self.stop_thinking()
-                    self.status.config(text=self.think_q[:60] + ("…" if len(self.think_q) > 60 else ""))
             elif kind == "transcript":
                 session, text = data
                 if session is self.session:
@@ -727,6 +803,7 @@ class Overlay:
                     else:
                         self.entry.delete(0, "end")
                         self.entry.insert(0, text)
+                        self.update_hint()
                         if CONFIG["voice_auto_send"]:
                             self.on_submit()
                         else:
@@ -744,17 +821,36 @@ class Overlay:
                     self.type_answer(answer)
                     if self.speak_on and not answer.startswith("Error:"):
                         self.speaker.speak(speech_text(answer))
-                    note = "Backup model: " if getattr(session, "used_backup", False) else ""
+                    note = "Backup model \u00b7 " if getattr(session, "used_backup", False) else ""
                     if getattr(session, "text_only_last", False):
-                        note += "No new screenshot: "
-                    self.status.config(text=note + question[:60 - len(note)] + ("…" if len(question) > 60 - len(note) else ""))
+                        note += "No new screenshot \u00b7 "
+                    self.show_question(question, note)
                     self.entry.config(state="normal")
+                    self.update_hint()
                     self.entry.focus_force()
         if latest_partial and latest_partial[0] is self.session and latest_partial[1]:
             self.type_answer(latest_partial[1])
         self.root.after(15, self.poll_events)
 
     # ---------- answer text (typewriter effect) ----------
+
+    def show_question(self, question, note=""):
+        """The top line shows what you asked, like the promo video ("You: ...")."""
+        room = 110 - len(note)
+        self.status.config(text=f"{note}You: " + question[:room] + ("\u2026" if len(question) > room else ""))
+
+    def caret_off(self):
+        ranges = self.answer.tag_ranges("caret")
+        if ranges:
+            self.answer.config(state="normal")
+            self.answer.delete(ranges[0], ranges[-1])
+            self.answer.config(state="disabled")
+
+    def caret_on(self):
+        if not self.answer.tag_ranges("caret"):
+            self.answer.config(state="normal")
+            self.answer.insert("end-1c", "\u2002", ("caret",))
+            self.answer.config(state="disabled")
 
     def set_answer(self, text):
         """Show text immediately, replacing whatever was there. Also resets the typewriter."""
@@ -786,36 +882,42 @@ class Overlay:
         if backlog <= 0 or self.root.state() == "withdrawn":
             self.typing = False
             if backlog <= 0 and self.final:
+                self.caret_off()
                 self.md.flush()
             return
         step = min(4, max(1, backlog // 40))  # 1 letter per tick normally; a little faster if far behind
         new = self.target[self.shown:self.shown + step]
         self.shown += step
+        self.caret_off()
         self.md.write(new)
+        self.caret_on()
         self.answer.see("end")
         self.fit_answer()
         self.root.after(14, self.type_tick)  # about 70 letters per second
 
     def fit_answer(self):
-        """Show/hide the answer box and size the window to fit it."""
+        """Show/hide the answer area and size the window to fit it (the bottom edge stays put)."""
         if not self.target:
-            self.answer.pack_forget()
+            if self.answer_box.winfo_ismapped():
+                self.answer_box.pack_forget()
             self.last_lines = 0
-        else:
-            if not self.answer.winfo_ismapped():
-                self.answer.config(height=1)
-                self.answer.pack(side="top", fill="both", expand=True)
+            if self.root.state() != "withdrawn":
                 self.place_window()
-                self.root.update()
-            lines = self.answer.count("1.0", "end", "displaylines")[0]
-            if lines != self.last_lines:  # only re-layout when a line is added
-                self.last_lines = lines
-                # Auto-size only until you resize by hand; after that the window size is yours.
-                self.answer.config(height=1 if self.user_height else min(max(lines, 1), 14))
-                self.place_window()
-        if self.root.state() != "withdrawn" and not self.target:
+            return
+        if not self.answer_box.winfo_ismapped():
+            self.answer_box.config(height=self.line_px)
+            self.answer_box.pack(side="top", fill="both", expand=True)
             self.place_window()
-
+            self.root.update_idletasks()
+        # Real pixel height of the text so far (from the top of the first line to the top of the
+        # empty line Tk always keeps at the end, so wrapped-line gaps are included exactly).
+        pixels = self.answer.count("1.0", "end", "ypixels")[0] or 0
+        height = min(max(pixels, self.line_px), 14 * self.line_px) + 2 * int(self.answer.cget("pady"))
+        if height != self.last_lines:  # only re-layout when the text got taller (or shorter)
+            self.last_lines = height
+            # Auto-size only until you resize by hand; after that the window size is yours.
+            self.answer_box.config(height=1 if self.user_height else height)
+            self.place_window()
 
 def start_tray(overlay):
     """Tray icon (bottom-right of the taskbar) so there is a way to quit without a console."""

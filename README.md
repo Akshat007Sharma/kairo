@@ -6,7 +6,7 @@ Press a hotkey, ask a typed question about what's on your screen, get the answer
 
 1. `Ctrl+Alt+K` opens the bar. Nothing is captured yet.
 2. You type a question and press Enter. At that moment Kairo hides the bar for a split second, takes a fresh screenshot of your main monitor (in memory only, never saved), and sends it with your question to Groq.
-3. Short replies like "next", "ok", "got it" or "explain that again" skip the screenshot and send text only (saves your Groq limit; the status chip says "No new screenshot"). Anything else, or anything that mentions the screen ("this slide", "look again"), gets a fresh screenshot. Follow-ups about the same thing also skip it: Kairo compares the new screen with the last one on your PC, and if nothing meaningful changed it asks with text only, and only looks at the screen again if the model says it has to (it replies `[[NEED_SCREEN]]`, which you never see). Turn all of this off with `"skip_screenshot_for_replies": false`. Every other follow-up gets its own fresh screenshot, so it always sees what is on screen *now*. Earlier screenshots are dropped from the chat (only the text is kept).
+3. Short replies like "next", "ok", "got it" or "explain that again" skip the screenshot and send text only (saves your Groq limit; the top line of the bar says "No new screenshot"). Anything else, or anything that mentions the screen ("this slide", "look again"), gets a fresh screenshot. Follow-ups about the same thing also skip it: Kairo compares the new screen with the last one on your PC, and if nothing meaningful changed it asks with text only, and only looks at the screen again if the model says it has to (it replies `[[NEED_SCREEN]]`, which you never see). Turn all of this off with `"skip_screenshot_for_replies": false`. Every other follow-up gets its own fresh screenshot, so it always sees what is on screen *now*. Earlier screenshots are dropped from the chat (only the text is kept).
 4. `Esc` closes the bar, throws the chat away, and gives focus back to the app you were in.
 5. Pressing the hotkey while the bar is open starts a fresh chat with a new screenshot.
    To keep the open chat instead, set `"hotkey_while_open": "keep_chat"` in `config.json`.
@@ -35,7 +35,7 @@ Press a hotkey, ask a typed question about what's on your screen, get the answer
 
 ## Backup key (optional)
 
-If Groq says "wait" (rate limit), Kairo can ask a free OpenRouter model instead, so you do not have to wait. Add the key at the end of first-time setup, or any time from the tray menu: **Backup key (OpenRouter)**. The setup window has a short guide for getting one. The status chip says "Backup model" when an answer came from it.
+If Groq says "wait" (rate limit), Kairo can ask a free OpenRouter model instead, so you do not have to wait. Add the key at the end of first-time setup, or any time from the tray menu: **Backup key (OpenRouter)**. The setup window has a short guide for getting one. The top line of the bar says "Backup model" when an answer came from it.
 - The model is `backup_model` in `config.json` (default `google/gemma-4-31b-it:free`). Model names change, so check openrouter.ai/models if it stops working.
 - Free OpenRouter models are weaker and reportedly capped at about 50 requests a day. Questions sent to them go to OpenRouter and the model's provider.
 - If the backup fails with a "data policy" message, check your OpenRouter privacy settings: some free models are only available if you allow them.
@@ -51,6 +51,10 @@ From a terminal instead (shows errors live):
 ```powershell
 .venv\Scripts\python kairo.py
 ```
+
+## The bar
+
+Dark navy glass with rounded corners, the same look as the promo video. The top line shows what you asked ("You: ..."), three blue dots pulse while Kairo thinks, and the answer streams in with a blue block cursor. Key terms in **bold** are shown in light blue. Below is the question box ("Ask about your screen…", then "Ask a follow-up…"), the mic, the speaker and the round send button. It slides up and fades in when opened, and sinks away when you press Esc. Windows can't blur what is behind a Tkinter window, so the glass is see-through but not frosted.
 
 ## Settings window
 

@@ -12,14 +12,14 @@ BODY = "Segoe UI Variable Text"
 
 
 class MarkdownWriter:
-    def __init__(self, widget, size=12):
+    def __init__(self, widget, size=12, bold_color=None, code_bg="#141b2e", inline_bg="#26304a"):
         self.w = widget
         families = set(tkfont.families(widget))
         mono = "Cascadia Mono" if "Cascadia Mono" in families else "Consolas"
-        widget.tag_configure("bold", font=(BODY, size, "bold"))
-        widget.tag_configure("head", font=(BODY, size + 1, "bold"), spacing1=4)
-        widget.tag_configure("inline", font=(mono, size - 1), background="#3a3a42")
-        widget.tag_configure("codeblock", font=(mono, size - 1), background="#1f1f25", foreground="#dfe3ff",
+        widget.tag_configure("bold", font=(BODY, size, "bold"), foreground=bold_color or "")
+        widget.tag_configure("head", font=(BODY, size + 1, "bold"), foreground=bold_color or "", spacing1=4)
+        widget.tag_configure("inline", font=(mono, size - 1), background=inline_bg)
+        widget.tag_configure("codeblock", font=(mono, size - 1), background=code_bg, foreground="#dfe3ff",
                              lmargin1=14, lmargin2=14, wrap="none", spacing2=0, spacing3=0)
         self.reset()
 
