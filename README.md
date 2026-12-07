@@ -36,6 +36,7 @@ Press a hotkey, ask a typed question about what's on your screen, get the answer
 ## Backup key (optional)
 
 If Groq says "wait" (rate limit), Kairo can ask a free OpenRouter model instead, so you do not have to wait. Add the key at the end of first-time setup, or any time from the tray menu: **Backup key (OpenRouter)**. The setup window has a short guide for getting one. The top line of the bar says "Backup model" when an answer came from it.
+- No backup key yet? When Groq's free limit is reached, the bar says how long to wait and shows a **Get a free OpenRouter key** link. It opens openrouter.ai/keys in your browser and Kairo's "paste your OpenRouter key" window. Your question stays in the box, so you can press Enter to ask again.
 - The model is `backup_model` in `config.json` (default `google/gemma-4-31b-it:free`). Model names change, so check openrouter.ai/models if it stops working.
 - Free OpenRouter models are weaker and reportedly capped at about 50 requests a day. Questions sent to them go to OpenRouter and the model's provider.
 - If the backup fails with a "data policy" message, check your OpenRouter privacy settings: some free models are only available if you allow them.

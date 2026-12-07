@@ -26,7 +26,8 @@ from PIL import Image, ImageDraw, ImageTk
 from hotkey import listen
 from markdown_view import MarkdownWriter
 from voice import Recorder, Speaker, speech_text, split_sentences, transcribe
-from keystore import KEY_FILE, delete_key, key_source, load_key
+from keystore import KEY_FILE, delete_key, key_source, load_backup_key, load_key
+import webbrowser
 from tkinter import messagebox
 from screen_check import fingerprint, mentions_screen, needs_screenshot, screen_changed
 from settings_window import MIN_OPACITY, MIN_TEXT_OPACITY, SettingsWindow
@@ -85,12 +86,22 @@ def rate_limit_message(e) -> str:
         pass
     if wait is None:
         found = re.search(r"try again in ([\dhms.]+)", text)  # e.g. "try again in 7.5s" or "2m3s"
-        wait_text = found.group(1) if found else None
+        wait_text = found.group(1).rstrip(".") if found else None   # the sentence's own full stop is not part of it
     else:
         wait_text = f"{wait:.0f}s" if wait < 120 else f"{wait / 60:.0f} min"
     if "per day" in text:
-        return "Groq's daily free limit is used up. It resets later" + (f" (in about {wait_text})." if wait_text else ".")
+        return "Groq's free daily limit is used up. It resets " + (f"in about {wait_text}." if wait_text else "later today.")
     return "Groq limit hit (too many questions too fast). Wait " + (wait_text or "a few seconds") + " and ask again."
+
+
+OPENROUTER_KEYS_URL = "https://openrouter.ai/keys"
+
+
+def limit_message(e) -> str:
+    """What to show when Groq's free limit is reached and there is no backup key: wait, or add one."""
+    first = rate_limit_message(e)
+    return (first + "\n\nOr add a free OpenRouter key. Kairo then switches to it by itself whenever "
+            "Groq says wait, so you can keep going. Your question is still in the box: press Enter to ask again.\n")
 
 
 def window_title(hwnd) -> str:
@@ -184,6 +195,11 @@ class Overlay:
         self.line_px = tkfont.Font(font=FONT).metrics("linespace") + 5   # + spacing2
         self.md = MarkdownWriter(self.answer, size=FONT[1], bold_color=HIGHLIGHT)  # **bold**, bullets, ``` text diagrams
         self.answer.tag_configure("caret", background=HIGHLIGHT)   # the block cursor while the answer streams in
+        # A clickable link in the answer. It has its own background because see-through pixels can't be clicked.
+        self.answer.tag_configure("link", foreground=HIGHLIGHT, background="#1a2742", underline=True)
+        self.answer.tag_bind("link", "<Enter>", lambda e: self.answer.config(cursor="hand2"))
+        self.answer.tag_bind("link", "<Leave>", lambda e: self.answer.config(cursor="arrow"))
+        self.answer.tag_bind("link", "<ButtonRelease-1>", lambda e: self.get_backup_key())
         # Shift + mouse wheel scrolls wide diagrams sideways.
         self.answer.bind("<Shift-MouseWheel>",
                          lambda e: self.answer.xview_scroll(-1 if e.delta > 0 else 1, "units"))
@@ -783,6 +799,9 @@ class Overlay:
                 question, screenshot, text_only=text_only, retry_shot=retry_shot,
                 on_text=lambda t: self.events.put(("partial", session, t)))
         except groq.RateLimitError as e:  # Groq said "too many requests" even after its own 2 retries
+            if not load_backup_key():   # no backup: tell them they can wait or add a free OpenRouter key
+                self.events.put(("limit", session, question, limit_message(e)))
+                return
             answer = "Error: " + rate_limit_message(e)
         except groq.APIConnectionError:
             answer = "Error: Can't reach Groq. Check your internet and ask again."
@@ -831,6 +850,10 @@ class Overlay:
                 session, message = data
                 if session is self.session:
                     self.status.config(text="Mic error: " + message[:60])
+            elif kind == "limit":
+                session, question, message = data
+                if session is self.session:
+                    self.show_limit(question, message)
             elif kind == "answer":
                 session, question, answer = data
                 latest_partial = None  # the final answer replaces any partial text
@@ -854,6 +877,32 @@ class Overlay:
             self.type_answer(latest_partial[1])
             self.speak_partial(latest_partial[1])
         self.root.after(15, self.poll_events)
+
+    def show_limit(self, question, message):
+        """Groq's free limit is reached and there is no backup key: explain, and offer a free OpenRouter key."""
+        self.stop_thinking()
+        if self.voice_fed is not None:
+            self.speaker.stop()
+            self.voice_fed = None
+        self.show_question(question, "Limit reached · ")
+        self.set_answer(message)
+        self.answer.config(state="normal")
+        self.answer.insert("end-1c", " Get a free OpenRouter key (openrouter.ai/keys) → ", ("link",))
+        self.answer.config(state="disabled")
+        self.last_lines = 0
+        self.fit_answer()
+        self.entry.config(state="normal")
+        self.entry.delete(0, "end")
+        self.entry.insert(0, question)   # ready to send again once you have waited or added a key
+        self.update_hint()
+        self.entry.focus_force()
+
+    def get_backup_key(self):
+        """Open OpenRouter's keys page and Kairo's "paste your OpenRouter key" window side by side."""
+        webbrowser.open(OPENROUTER_KEYS_URL)
+        if self.setup is not None and self.setup.alive():
+            self.setup.show("backup_key")
+        self.open_setup("backup_key")
 
     def speak_partial(self, text, final=False):
         """Read the answer aloud while it is still arriving: each sentence is spoken as soon as it is
