@@ -203,7 +203,7 @@ class Overlay:
         self.pill.pack(side="left", fill="x", expand=True)
         self.pill.pack_propagate(False)
         self.entry = tk.Entry(self.pill, bg=BG, fg=FG, insertbackground=FG, font=FONT,
-                              bd=0, relief="flat", highlightthickness=0,
+                              bd=0, relief="flat", highlightthickness=0, insertwidth=2, insertofftime=450, insertontime=650,
                               # keep the same colours when disabled (while waiting for an answer)
                               disabledbackground=BG, disabledforeground=HINT,
                               readonlybackground=BG, selectbackground="#2e4a80", selectforeground=FG)
@@ -347,7 +347,7 @@ class Overlay:
             return
         first = self.session is None or len(self.session.messages) <= 1
         self.hint.config(text="Ask about your screen\u2026" if first else "Ask a follow-up\u2026")
-        self.hint.place(x=PILL_H // 2, rely=0.5, anchor="w")
+        self.hint.place(x=PILL_H // 2 + 5, rely=0.5, anchor="w")   # a little right, so the blinking cursor stays visible
 
     def back_hover(self, event):
         if self.in_pill(event):
@@ -359,9 +359,13 @@ class Overlay:
         self.back.config(cursor=cursors[self.back_edge(event)])
 
     def back_press(self, event):
-        if self.in_pill(event):   # a click on the question box (between letters): just put the cursor there
+        if self.in_pill(event):   # a click on the question box (between letters): put the text cursor there
             self.back_mode = "pill"
             self.focus()
+            # The question box's empty pixels are see-through, so the click arrived here instead of in
+            # the text field. Move the cursor to the letter under the mouse, as a normal text box would.
+            entry_x = event.x - self.pill_box[0] - self.entry.winfo_x()
+            self.entry.icursor(f"@{max(0, entry_x)}")
             return
         self.back_mode = self.back_edge(event)
         if self.back_mode:
@@ -378,6 +382,8 @@ class Overlay:
             self.do_drag(event)
 
     def back_release(self, event):
+        if getattr(self, "back_mode", "") == "pill":
+            return   # focus and cursor were already set on press
         self.save_layout()
         self.stack_back()
         if self.entry.cget("state") == "normal":
