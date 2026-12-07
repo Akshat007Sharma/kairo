@@ -202,7 +202,7 @@ class Overlay:
         self.pill = tk.Frame(row, height=PILL_H, bg=BG)
         self.pill.pack(side="left", fill="x", expand=True)
         self.pill.pack_propagate(False)
-        self.entry = tk.Entry(self.pill, bg=BG, fg=FG, insertbackground=FG, font=FONT,
+        self.entry = tk.Entry(self.pill, bg=BG, fg=FG, insertbackground=KEY, font=FONT,
                               bd=0, relief="flat", highlightthickness=0, insertwidth=2, insertofftime=450, insertontime=650,
                               # keep the same colours when disabled (while waiting for an answer)
                               disabledbackground=BG, disabledforeground=HINT,
@@ -210,7 +210,10 @@ class Overlay:
         self.entry.pack(fill="x", expand=True, padx=PILL_H // 2)
         # Grey hint text inside the empty box ("Ask about your screen…"). Tk entries have no placeholder of their own.
         self.hint = tk.Label(self.pill, bg=BG, fg=HINT, font=FONT, cursor="xterm")
-        self.hint.bind("<ButtonPress-1>", lambda e: self.focus())
+        self.hint.bind("<ButtonPress-1>", lambda e: (self.focus(), self.show_caret(True)))
+        # The box has keyboard focus as soon as the bar opens (you can type straight away), but the
+        # blinking cursor only appears once you click in it.
+        self.entry.bind("<ButtonPress-1>", lambda e: self.show_caret(True), add="+")
         self.entry.bind("<Key>", lambda e: self.root.after_idle(self.update_hint))
         # Redraw the backing picture whenever the question box really moves or resizes,
         # and re-fit the answer once Tk knows its real width (line wrapping depends on it).
@@ -340,6 +343,11 @@ class Overlay:
         self.back_photo = ImageTk.PhotoImage(img)
         self.back_canvas.itemconfig(self.back_item, image=self.back_photo)
 
+    def show_caret(self, on):
+        # Tk always draws the cursor at least 2 px wide, so "hidden" means drawing it in the
+        # see-through colour instead.
+        self.entry.config(insertbackground=FG if on else KEY)
+
     def update_hint(self):
         """Show the grey hint in the question box only while it is empty."""
         if self.entry.get() or self.thinking:
@@ -366,6 +374,7 @@ class Overlay:
             # the text field. Move the cursor to the letter under the mouse, as a normal text box would.
             entry_x = event.x - self.pill_box[0] - self.entry.winfo_x()
             self.entry.icursor(f"@{max(0, entry_x)}")
+            self.show_caret(True)
             return
         self.back_mode = self.back_edge(event)
         if self.back_mode:
@@ -450,6 +459,7 @@ class Overlay:
         self.set_answer("")
         self.entry.config(state="normal")
         self.entry.delete(0, "end")
+        self.show_caret(False)
         self.update_hint()
         verb = "Captured" if CONFIG["capture_when"] == "hotkey" else "Looking at"
         self.status.config(text=f"{verb}: " + (title[:70] or "your screen"))
@@ -741,6 +751,7 @@ class Overlay:
         else:
             screenshot = session.screenshot_b64 if len(session.messages) == 1 else ""
         self.entry.delete(0, "end")
+        self.show_caret(False)
         self.entry.config(state="disabled")
         self.thinking, self.think_i, self.think_q = True, 0, question
         self.show_question(question)
