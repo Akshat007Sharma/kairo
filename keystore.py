@@ -7,13 +7,21 @@ The files are encrypted with Windows' Data Protection API (DPAPI): only the same
 same PC can decrypt them. Copying the file to another PC or reading it from another account gives
 nothing useful. (A program already running as you could still ask Windows to decrypt it; no local
 storage can stop that.) Old plain-text key files from earlier versions are encrypted on first use.
+
+On a Mac there is no DPAPI, so the key is a plain file in ~/Library/Application Support/Kairo that only
+your Mac user can read (folder 700, file 600). It never leaves the Mac.
 """
 import ctypes
 import ctypes.wintypes
 import os
+import sys
 from pathlib import Path
 
-FOLDER = Path(os.environ.get("APPDATA", Path.home())) / "Kairo"
+WINDOWS = sys.platform == "win32"
+if WINDOWS:
+    FOLDER = Path(os.environ.get("APPDATA", Path.home())) / "Kairo"
+else:   # macOS (and anything else): the user's own Application Support folder
+    FOLDER = Path.home() / "Library" / "Application Support" / "Kairo"
 KEY_FILE = FOLDER / "groq_key.dat"
 BACKUP_KEY_FILE = FOLDER / "openrouter_key.dat"
 _OLD_FILES = {KEY_FILE: FOLDER / "groq_key.txt", BACKUP_KEY_FILE: FOLDER / "openrouter_key.txt"}
@@ -44,10 +52,14 @@ def _run(func, data: bytes) -> bytes:
 
 
 def _encrypt(text: str) -> bytes:
+    if not WINDOWS:
+        return text.encode("utf-8")
     return _run(ctypes.windll.crypt32.CryptProtectData, text.encode("utf-8"))
 
 
 def _decrypt(data: bytes) -> str:
+    if not WINDOWS:
+        return data.decode("utf-8")
     return _run(ctypes.windll.crypt32.CryptUnprotectData, data).decode("utf-8")
 
 
@@ -60,13 +72,20 @@ def _read(path: Path) -> str:
         return ""
     try:
         return _decrypt(path.read_bytes()).strip()
-    except OSError:
+    except (OSError, UnicodeDecodeError):
         return ""   # unreadable (e.g. copied from another PC): treated as no key, so setup asks again
 
 
 def _write(path: Path, key: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(_encrypt(key.strip()))
+    if WINDOWS:
+        path.write_bytes(_encrypt(key.strip()))
+        return
+    os.chmod(path.parent, 0o700)                                   # only you can open the folder
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)  # created private, never readable by others
+    with os.fdopen(fd, "wb") as f:
+        f.write(_encrypt(key.strip()))
+    os.chmod(path, 0o600)
 
 
 def load_key() -> str:

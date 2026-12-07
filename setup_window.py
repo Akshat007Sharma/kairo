@@ -5,6 +5,7 @@ open the browser to get the key. Nothing is sent anywhere except one tiny check 
 with Groq, when you press "Save and start".
 """
 import queue
+import sys
 import threading
 import time
 import tkinter as tk
@@ -31,6 +32,9 @@ W, H = 520, 330          # width of the slideshow area, base height of the windo
 VIEW_H = 320             # height of the sliding area
 ART_H = 150              # height of the picture on each slide
 CONSOLE_URL = "https://console.groq.com/keys"
+MAC = sys.platform == "darwin"
+MAC_GUIDE = MAC        # Mac users get the big 7-slide Groq guide (mac_guide.py); Windows keeps the slideshow below
+PLACE = "this Mac" if MAC else "this PC"
 GUIDE_DIR = Path(__file__).parent / "guide"   # drop slide1.png ... slide5.png here to use real screenshots
 
 
@@ -376,6 +380,7 @@ class SetupWindow:
         self.results = queue.Queue()
         self.checking = False
         self.current = start
+        self.mac_guide = None
 
         self.screens = {name: tk.Frame(self.win, bg=BG)
                         for name in ("ask", "key", "guide", "backup", "backup_key", "backup_guide")}
@@ -398,6 +403,14 @@ class SetupWindow:
     # ---------- screens ----------
 
     def show(self, name):
+        if name == "guide" and MAC_GUIDE:   # opens in its own bigger window; this one stays where it was
+            if self.mac_guide and self.mac_guide.alive():
+                self.mac_guide.win.lift()
+                self.mac_guide.win.focus_force()
+            else:
+                from mac_guide import MacGuide
+                self.mac_guide = MacGuide(self.win, lambda: self.show("key"))
+            return
         self.current = name
         for other, frame in self.screens.items():   # only one screen is placed at a time
             if other != name:
@@ -424,11 +437,12 @@ class SetupWindow:
         button(row, "No, show me how", lambda: self.show("guide")).pack(side="left", padx=8)
         tk.Label(f, text="Each question you ask sends a screenshot of your screen to Groq, using your key.\n"
                          "Nothing is captured until you ask. Close anything private (passwords, chats,\n"
-                         "bank pages) before you press Enter. Your key is saved encrypted, on this PC only.", bg=BG, fg=DIM, font=SMALL, justify="center").pack(side="bottom", pady=20)
+                         "bank pages) before you press Enter. " + ("Your key is saved only on this Mac, in your user folder." if MAC else
+                                          "Your key is saved encrypted, on this PC only."), bg=BG, fg=DIM, font=SMALL, justify="center").pack(side="bottom", pady=20)
 
     def build_key(self, f, title, save_text, back_to, help_link, provider):
         tk.Label(f, text=title, bg=BG, fg=FG, font=TITLE).pack(pady=(46, 8))
-        tk.Label(f, text="It is saved only on this PC, in your user folder.", bg=BG, fg=DIM, font=BODY).pack()
+        tk.Label(f, text=f"It is saved only on {PLACE}, in your user folder.", bg=BG, fg=DIM, font=BODY).pack()
         box, entry, image = key_box(f)
         box.pack(pady=24)
         self.box_images = getattr(self, "box_images", []) + [image]
