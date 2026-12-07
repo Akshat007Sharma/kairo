@@ -17,7 +17,7 @@ import httpx
 from PIL import Image, ImageDraw, ImageFilter, ImageTk
 from groq import Groq
 
-from keystore import BACKUP_KEY_FILE, delete_backup_key, save_backup_key, save_key
+from keystore import delete_backup_key, load_backup_key, save_backup_key, save_key
 
 BG, FG, DIM, ACCENT, GOOD, BAD = "#2a2a2e", "#ececec", "#9a9a9f", "#3c3c42", "#7bd88f", "#ff8a8a"
 BLUE = "#5b8def"
@@ -423,7 +423,8 @@ class SetupWindow:
         button(row, "Yes, I have a key", lambda: self.show("key"), primary=True).pack(side="left", padx=8)
         button(row, "No, show me how", lambda: self.show("guide")).pack(side="left", padx=8)
         tk.Label(f, text="Each question you ask sends a screenshot of your screen to Groq, using your key.\n"
-                         "Nothing is captured until you ask.", bg=BG, fg=DIM, font=SMALL, justify="center").pack(side="bottom", pady=20)
+                         "Nothing is captured until you ask. Close anything private (passwords, chats,\n"
+                         "bank pages) before you press Enter. Your key is saved encrypted, on this PC only.", bg=BG, fg=DIM, font=SMALL, justify="center").pack(side="bottom", pady=20)
 
     def build_key(self, f, title, save_text, back_to, help_link, provider):
         tk.Label(f, text=title, bg=BG, fg=FG, font=TITLE).pack(pady=(46, 8))
@@ -484,7 +485,7 @@ class SetupWindow:
         if ok:
             if provider == "groq":
                 save_key(key)
-                if BACKUP_KEY_FILE.exists():
+                if load_backup_key():
                     self.finish()   # a backup key is already saved, nothing more to ask
                     return
                 self.show("backup")

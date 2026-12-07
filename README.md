@@ -25,7 +25,7 @@ Press a hotkey, ask a typed question about what's on your screen, get the answer
    - **Yes:** paste the key (hidden as dots) and press Save. Kairo checks it with Groq first (one tiny request, no screenshot) and only saves it if it works.
    - **No, show me how:** a 5-slide guide with arrows (and a button that opens console.groq.com). The window is a normal one, so you can minimize it while you get the key in your browser. "Close guide" takes you back to the key box.
    - The slide pictures are drawn mockups. To use real screenshots, put `slide1.png` to `slide5.png` (about 520 x 150 pixels) in a `guide` folder next to `kairo.py`.
-   The key is saved in `%APPDATA%\Kairo\groq_key.txt`, outside the project folder, so it never reaches git or OneDrive.
+   The key is saved encrypted in `%APPDATA%\Kairo\groq_key.dat` (Windows DPAPI, so only your Windows account on this PC can read it), outside the project folder, so it never reaches git or OneDrive. Older plain-text `groq_key.txt` files are encrypted and deleted automatically.
    To change it later: right-click the tray icon, then **Change API key**. To forget it completely, choose **Remove saved API key** (asks first, then shows the setup window again). A `GROQ_API_KEY` environment variable wins over the file.
 3. Dependencies are already installed in `.venv`. On a fresh copy:
    ```powershell
@@ -104,6 +104,15 @@ powershell -ExecutionPolicy Bypass -File build.ps1
 ```
 
 This makes `dist\Kairo-windows.zip` (a `Kairo` folder with `Kairo.exe`, about 40 MB zipped). The offline Piper voice is left out to keep it small.
+
+`build.ps1` first runs `pip-audit` on `requirements.txt` and stops if any dependency has a known vulnerability (install it with `.venv\Scripts\python -m pip install pip-audit`). After zipping it writes `dist\Kairo-windows.zip.sha256`. Paste that hash into the release notes so people can check their download with `Get-FileHash Kairo-windows.zip`.
+
+## Security
+
+- Nothing is captured until you ask. Each question sends one screenshot to Groq (or OpenRouter for the backup model). Close private windows first.
+- API keys never go in the code or in git. They are stored encrypted with Windows DPAPI under your Windows account.
+- Dependencies are checked with `pip-audit` before every build, and every download has a SHA-256 checksum.
+- Found a security problem? Open a GitHub issue without the details, or contact the maintainer privately.
 
 ## Licence
 
