@@ -12,6 +12,7 @@ from groq import Groq
 from keystore import load_backup_key, load_key
 from capture import full_image
 from ocr import screen_text
+from safety import check_answer, fixed_reply, wrap_screen_text
 
 USAGE_LOG = Path(os.environ.get("APPDATA", ".")) / "Kairo" / "usage.log"   # token counts, one line per answer
 SCREEN_TEXT = "[Text read from the screen by OCR, row by row. Line numbers and wording are reliable; it can drop symbols like _ \" or indentation, so check those in the screenshot. ' | ' separates columns.]"
@@ -49,6 +50,14 @@ class ChatSession:
         on_text: called with the answer-so-far each time new text streams in.
         retry_shot: a screenshot kept ready; used only if the model answers that it needs to see the screen.
         """
+        canned = fixed_reply(question)
+        if canned:
+            # Questions about who made Kairo / its instructions: fixed reply, no model is asked.
+            self.used_backup, self.text_only_last = False, False
+            self.messages += [{"role": "user", "content": question}, {"role": "assistant", "content": canned}]
+            if on_text:
+                on_text(canned)
+            return canned
         if screenshot_b64:
             # Older screenshots are stale and cost ~2K tokens each, so keep only the newest.
             self.strip_images()
@@ -56,7 +65,7 @@ class ChatSession:
             if self.config.get("read_screen_text", True):
                 found = screen_text(full_image(screenshot_b64))   # exact words, so code isn't misread
                 if found:
-                    text += "\n\n" + SCREEN_TEXT + "\n" + found
+                    text += "\n\n" + SCREEN_TEXT + "\n" + wrap_screen_text(found)
             content = [
                 {"type": "text", "text": text},
                 {"type": "image_url",
@@ -77,6 +86,7 @@ class ChatSession:
                 model=self.config["model"],
                 messages=self.to_send(),
                 max_completion_tokens=self.config["max_answer_tokens"],
+                temperature=float(self.config.get("temperature", 0.4)),  # lower = fewer made-up details
                 stream=True,  # get the answer piece by piece instead of all at once
             )
             for chunk in stream:
@@ -86,7 +96,7 @@ class ChatSession:
                     log_usage(usage, bool(screenshot_b64))
                 if chunk.choices and chunk.choices[0].delta.content:
                     raw += chunk.choices[0].delta.content
-                    shown = visible(raw)
+                    shown = check_answer(visible(raw), self.config["system_prompt"])
                     if on_text and not (retry_shot and NEED_SCREEN.startswith(shown) and shown):
                         on_text(shown)
         except groq.RateLimitError:
@@ -105,7 +115,7 @@ class ChatSession:
             self.messages.pop()  # forget the failed question so a retry works cleanly
             raise
 
-        answer = visible(raw)
+        answer = check_answer(visible(raw), self.config["system_prompt"])
         if retry_shot and answer.startswith(NEED_SCREEN):
             self.messages.pop()  # forget this text-only attempt and ask again, this time with the screenshot
             return self.ask(question, retry_shot, on_text=on_text)
@@ -135,20 +145,34 @@ def visible(raw: str) -> str:
 
 
 def ask_backup(key: str, config: dict, messages: list) -> str:
-    """Ask OpenRouter (an OpenAI-style API) instead of Groq. One request, the answer arrives all at once."""
-    response = httpx.post(
-        "https://openrouter.ai/api/v1/chat/completions",
-        headers={"Authorization": f"Bearer {key}"},
-        json={"model": config.get("backup_model", "google/gemma-4-31b-it:free"),
-              "messages": messages, "max_tokens": config["max_answer_tokens"]},
-        timeout=90)
-    if response.status_code != 200:
+    """Ask OpenRouter (an OpenAI-style API) instead of Groq. One request, the answer arrives all at once.
+
+    Free models are often "temporarily rate-limited" because everyone shares them, so several are tried
+    in order (config: backup_models) and the first one that answers wins.
+    """
+    models = config.get("backup_models") or [config.get("backup_model", "google/gemma-4-31b-it:free")]
+    last = "no model answered"
+    for model in models:
         try:
-            detail = response.json()["error"]["message"]
-        except Exception:  # noqa: BLE001
-            detail = response.text[:120]
-        raise RuntimeError(f"Backup model failed ({response.status_code}): {detail}")
-    content = response.json()["choices"][0]["message"].get("content") or ""
-    if not content.strip():
-        raise RuntimeError("Backup model sent an empty answer.")
-    return content
+            response = httpx.post(
+                "https://openrouter.ai/api/v1/chat/completions",
+                headers={"Authorization": f"Bearer {key}"},
+                json={"model": model, "messages": messages, # free backup models think silently first and that thinking counts here, so allow more room
+                      "max_tokens": int(config.get("backup_max_tokens", 4000)),
+                      "temperature": float(config.get("temperature", 0.4))},
+                timeout=60)
+        except httpx.HTTPError as e:
+            last = f"{model}: {type(e).__name__}"
+            continue
+        if response.status_code != 200:
+            try:
+                detail = response.json()["error"]["message"]
+            except Exception:  # noqa: BLE001
+                detail = response.text[:120]
+            last = f"{model} ({response.status_code}): {detail}"
+            continue
+        content = response.json()["choices"][0]["message"].get("content") or ""
+        if content.strip():
+            return content
+        last = f"{model} sent an empty answer"
+    raise RuntimeError(f"Backup model failed, {last}")

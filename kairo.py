@@ -117,11 +117,14 @@ class Overlay:
         self.speak_on = False  # read answers aloud (off until you switch it on)
         self.recording = False
         self.recorder, self.speaker = Recorder(), Speaker(CONFIG.get("tts_voice", "en-US-AvaNeural"), CONFIG.get("tts_rate", "+0%"), CONFIG.get("tts_local_voice", ""))
-        self.width, self.user_height = DEFAULT_W, None   # user_height stays None until you resize by hand
+        # Each fresh launch the bar opens small (just the question box) and grows upwards as the answer
+        # comes in, up to a limit. If you drag its top or bottom edge, that height stays (user_height)
+        # until Kairo is closed; it is not saved, so the next launch starts small again.
+        self.width, self.user_height = DEFAULT_W, None
         self.left, self.bottom = None, None        # None = default spot (bottom centre)
         try:
             saved = json.loads(LAYOUT_FILE.read_text(encoding="utf-8"))
-            self.width, self.user_height = saved["width"], saved["height"]
+            self.width = saved["width"]   # an old saved "height" is ignored: each launch opens small
             self.left, self.bottom = saved["left"], saved["bottom"]
             self.speak_on = saved.get("speak", False)
             if "opacity" in saved:  # settings you changed in the settings window win over config.json
@@ -139,6 +142,10 @@ class Overlay:
         self.final = False      # True once the whole answer has arrived
         self.look_text = ""     # "Looking at: ..." shown on the top line
         self.voice_fed = None   # sentences of the current answer already sent to the voice (None = not speaking)
+        # With read-aloud on, the first word waits for the voice to start, so the voice begins speaking
+        # the moment the first word appears (config: sync_text_to_voice). The text then types at its normal speed.
+        self.voice_sync, self.voice_playing, self.voice_deadline = False, False, 0.0
+        self.speaker.on_start = lambda: self.events.put(("voice_start",))
         self.setup = None            # the first-run key window, while it is open
         self.settings = None         # the settings window, while it is open
         self.previous_window = None  # the app you were in, so Esc can give focus back
@@ -463,6 +470,7 @@ class Overlay:
             return
         if getattr(self, "back_mode", "") == "pill":
             return   # focus and cursor were already set on press
+        self.end_resize()
         self.save_layout()
         self.stack_back()
         if self.entry.cget("state") == "normal":
@@ -852,7 +860,7 @@ class Overlay:
     def make_resize_zone(self, widget, edge):
         widget.bind("<ButtonPress-1>", lambda e: self.start_resize(e, edge))
         widget.bind("<B1-Motion>", self.do_resize)
-        widget.bind("<ButtonRelease-1>", lambda e: self.save_layout())
+        widget.bind("<ButtonRelease-1>", lambda e: (self.end_resize(), self.save_layout()))
 
     def start_resize(self, event, edge):
         self.resize_start = (event.x_root, event.y_root, self.root.winfo_x(), self.root.winfo_y(),
@@ -872,15 +880,30 @@ class Overlay:
         if "n" in edge:
             h = max(MIN_H, h0 - dy)
             top = top0 + h0 - h
-        self.width, self.user_height = w, h
+        self.width = w
+        if edge.strip("ew"):   # top or bottom edge: the height follows the mouse while you drag
+            self.user_height = h
         self.left, self.bottom = left, top + h
         self.place_window()
+
+    def end_resize(self):
+        """After dragging an edge: lay the answer out in the new size (which stays until Kairo closes)."""
+        self.last_lines = -1
+        self.fit_answer()
+
+    def default_answer_cap(self):
+        """How tall the answer area may grow before it scrolls (until you drag the bar to a size yourself)."""
+        # The whole bar stops growing at max_bar_height_percent of the screen's height (31% = about
+        # 315 px on a 1080p screen, the size Akshat picked). Drag the top edge to let it grow taller.
+        work = self.work_area()
+        biggest = (work.bottom - work.top) * float(CONFIG.get("max_bar_height_percent", 31)) / 100
+        return max(self.line_px, int(biggest) - MIN_H)
 
     def save_layout(self):
         try:
             LAYOUT_FILE.parent.mkdir(parents=True, exist_ok=True)
             LAYOUT_FILE.write_text(json.dumps({
-                "width": self.width, "height": self.user_height,
+                "width": self.width,
                 "left": self.left, "bottom": self.bottom, "speak": self.speak_on,
                 "opacity": CONFIG["opacity"], "text_opacity": CONFIG["text_opacity"],
                 "skip": CONFIG.get("skip_screenshot_for_replies", True)}), encoding="utf-8")
@@ -989,6 +1012,8 @@ class Overlay:
                 latest_partial = (session, text)  # only draw the newest, skip the stale ones
                 if session is self.session and self.thinking:
                     self.stop_thinking()
+            elif kind == "voice_start":
+                self.voice_playing = True
             elif kind == "transcript":
                 session, text = data
                 if session is self.session:
@@ -1093,6 +1118,8 @@ class Overlay:
         self.answer.config(state="disabled")
         self.md.reset()
         self.target, self.shown, self.final = "", 0, False
+        self.voice_sync = self.speak_on and bool(CONFIG.get("sync_text_to_voice", True))
+        self.voice_playing, self.voice_deadline = False, time.monotonic() + 6   # give up waiting for the voice after 6 s
         self.follow, self.scroll_pending = True, 0.0
         self.fit_answer()
         self.answer.see("end")
@@ -1205,6 +1232,10 @@ class Overlay:
                 self.caret_off()
                 self.md.flush()
             return
+        synced = self.voice_sync and self.speak_on
+        if synced and not self.voice_playing and time.monotonic() < self.voice_deadline:
+            self.root.after(30, self.type_tick)   # the voice has not started yet: hold the words back
+            return
         step = min(4, max(1, backlog // 40))  # 1 letter per tick normally; a little faster if far behind
         new = self.target[self.shown:self.shown + step]
         self.shown += step
@@ -1233,10 +1264,10 @@ class Overlay:
         # Real pixel height of the text so far (from the top of the first line to the top of the
         # empty line Tk always keeps at the end, so wrapped-line gaps are included exactly).
         pixels = self.answer.count("1.0", "end", "ypixels")[0] or 0
-        height = min(max(pixels, self.line_px), 14 * self.line_px) + 2 * int(self.answer.cget("pady"))
-        if height != self.last_lines:  # only re-layout when the text got taller (or shorter)
+        height = min(max(pixels, self.line_px), self.default_answer_cap()) + 2 * int(self.answer.cget("pady"))
+        if height != self.last_lines:  # re-layout only when the height changes
             self.last_lines = height
-            # Auto-size only until you resize by hand; after that the window size is yours.
+            # Once you have dragged the bar to a height, the answer just fills it (and scrolls).
             self.answer_box.config(height=1 if self.user_height else height)
             self.place_window()
 

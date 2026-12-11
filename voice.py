@@ -75,8 +75,8 @@ def speech_text(markdown: str) -> str:
 def speech_chunks(text: str, final: bool) -> list:
     """Pieces of a (possibly still growing) answer that are ready to be read aloud.
 
-    The first piece is kept short (up to the first comma or full stop in the first 9 words, else
-    9 words), because making audio takes about a second per piece: a short first piece means the
+    The first piece is kept short (up to the first comma or full stop in the first 6 words, else
+    6 words), because making audio takes about a second per piece: a short first piece means the
     voice starts almost as soon as the words appear. The rest is cut into sentences. While the answer
     is still arriving (final=False), anything that may still grow is held back. The cuts never
     change as more text arrives, so pieces already spoken stay valid.
@@ -85,13 +85,13 @@ def speech_chunks(text: str, final: bool) -> list:
     if not words:
         return []
     cut = None
-    for i, w in enumerate(words[:9]):
+    for i, w in enumerate(words[:6]):
         if i >= 2 and w[-1] in ".!?,;:" and (final or i < len(words) - 1):
             cut = i + 1
             break
     if cut is None:
-        if len(words) > 9:
-            cut = 9
+        if len(words) > 6:
+            cut = 6
         elif final:
             cut = len(words)
         else:
@@ -171,6 +171,10 @@ class Speaker:
         self.generation = 0  # bumped on every speak/stop so older playback knows to quit
         self.lock = threading.Lock()
         self.play_lock = threading.Lock()  # only one sentence plays at a time
+        self.on_start = None    # called (from a worker thread) when the first sound of an answer starts playing
+        self.announced = None   # the stream generation that has already called on_start
+        if not self.local_path:   # load the online voice library now, so the first answer does not wait for it
+            threading.Thread(target=lambda: __import__("edge_tts"), daemon=True).start()
 
     def speak(self, text: str):
         """Read a finished text aloud."""
@@ -208,6 +212,16 @@ class Speaker:
     def _alive(self, gen):
         return gen == self.generation
 
+    def _announce(self, gen):
+        """Tell the app the voice is audible now (once per answer), so the text can follow it."""
+        if self.announced != gen and self._alive(gen):
+            self.announced = gen
+            if self.on_start:
+                try:
+                    self.on_start()
+                except Exception:  # noqa: BLE001
+                    pass
+
     def _run(self, sentences, gen):
         files = queue.Queue()
         threading.Thread(target=self._synthesize, args=(sentences, gen, files), daemon=True).start()
@@ -217,6 +231,7 @@ class Speaker:
                 return
             if isinstance(item, tuple):   # ("FAIL", rest): online voice unavailable, the built-in voice reads the rest
                 if self._alive(gen) and item[1]:
+                    self._announce(gen)
                     self.fallback.speak(item[1])
                 return
             if self._alive(gen):
@@ -265,6 +280,7 @@ class Speaker:
             with self.play_lock:
                 if not self._alive(gen):
                     return
+                self._announce(gen)
                 proc = subprocess.Popen(["afplay", path])
                 while self._alive(gen) and proc.poll() is None:
                     time.sleep(0.05)
@@ -277,6 +293,7 @@ class Speaker:
             _mci("close kairo_voice")
             kind = "waveaudio" if path.endswith(".wav") else "mpegvideo"
             _mci(f'open "{path}" type {kind} alias kairo_voice')
+            self._announce(gen)
             _mci("play kairo_voice")
             while self._alive(gen) and _mci("status kairo_voice mode") == "playing":
                 time.sleep(0.05)
