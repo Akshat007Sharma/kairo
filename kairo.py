@@ -360,7 +360,12 @@ class Overlay:
         """Show both windows at `vis` (0..1) of their slider levels."""
         self.vis = vis
         self.root.attributes("-alpha", vis * CONFIG["text_opacity"])
-        self.back.attributes("-alpha", vis * CONFIG["opacity"])
+        back = CONFIG["opacity"]
+        if getattr(self, "answer_shown", False):
+            # While an answer is showing, the background gets more solid so slide text behind it
+            # can't blend into the words. The question box alone keeps the lighter glass look.
+            back = max(back, float(CONFIG.get("answer_opacity", 0.93)))
+        self.back.attributes("-alpha", vis * back)
 
     # ---------- the backing window: clicks on empty parts of the bar land here ----------
 
@@ -1252,6 +1257,8 @@ class Overlay:
         if self.answer.compare("end-1c", "==", "1.0"):   # nothing in the chat yet
             if self.answer_box.winfo_ismapped():
                 self.answer_box.pack_forget()
+                self.answer_shown = False
+                self.set_alpha(getattr(self, "vis", 1.0))
             self.last_lines = 0
             if self.root.state() != "withdrawn":
                 self.place_window()
@@ -1259,6 +1266,8 @@ class Overlay:
         if not self.answer_box.winfo_ismapped():
             self.answer_box.config(height=self.line_px)
             self.answer_box.pack(side="top", fill="both", expand=True)
+            self.answer_shown = True
+            self.set_alpha(getattr(self, "vis", 1.0))
             self.place_window()
             self.root.update_idletasks()
         # Real pixel height of the text so far (from the top of the first line to the top of the

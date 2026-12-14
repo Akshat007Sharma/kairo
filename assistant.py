@@ -12,6 +12,7 @@ from groq import Groq
 from keystore import load_backup_key, load_key
 from capture import full_image
 from ocr import screen_text
+from plain_math import plain_math
 from safety import check_answer, fixed_reply, wrap_screen_text
 
 USAGE_LOG = Path(os.environ.get("APPDATA", ".")) / "Kairo" / "usage.log"   # token counts, one line per answer
@@ -96,7 +97,7 @@ class ChatSession:
                     log_usage(usage, bool(screenshot_b64))
                 if chunk.choices and chunk.choices[0].delta.content:
                     raw += chunk.choices[0].delta.content
-                    shown = check_answer(visible(raw), self.config["system_prompt"])
+                    shown = plain_math(check_answer(visible(raw), self.config["system_prompt"]), final=False)  # LaTeX -> plain text
                     if on_text and not (retry_shot and NEED_SCREEN.startswith(shown) and shown):
                         on_text(shown)
         except groq.RateLimitError:
@@ -115,7 +116,7 @@ class ChatSession:
             self.messages.pop()  # forget the failed question so a retry works cleanly
             raise
 
-        answer = check_answer(visible(raw), self.config["system_prompt"])
+        answer = plain_math(check_answer(visible(raw), self.config["system_prompt"]))
         if retry_shot and answer.startswith(NEED_SCREEN):
             self.messages.pop()  # forget this text-only attempt and ask again, this time with the screenshot
             return self.ask(question, retry_shot, on_text=on_text)
